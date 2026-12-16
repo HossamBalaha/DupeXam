@@ -7,8 +7,7 @@
 #      the tag push and race (the desktop matrix finished ~15 m in while this pipeline
 #      reaches the draft only after verify + build, so the desktop attach step polled for
 #      a release that could not exist yet and failed even on an all-green run). Sequencing
-#      the dispatch after the draft makes the order a fact, not a hope — the same contract
-#      the Praxam release pipeline carries.
+#      the dispatch after the draft makes the order a fact, not a hope.
 name: Release (tag → checked draft)
 on:
   push:
@@ -74,7 +73,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
       - name: Download the delivery archive
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: delivery-archive
           path: release

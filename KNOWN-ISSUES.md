@@ -1,6 +1,6 @@
 # Known issues and design notes — DupeXam 0.1.0
 
-DupeXam 0.1.0 is the first release. This page states the deliberate design decisions and the platform limits of the current tree — the behaviors a reader might otherwise file as defects. Each note names the reason the behavior exists and, where one applies, the workaround. The unit suites (212 tests across 19 vitest files), the strict typecheck, the lint gate and the production build cover the behaviors described here.
+DupeXam 0.1.0 is the first release. This page states the deliberate design decisions and the platform limits of the current tree — the behaviors a reader might otherwise file as defects. Each note names the reason the behavior exists and, where one applies, the workaround. The unit suites (224 tests across 20 vitest files), the strict typecheck, the lint gate and the production build cover the behaviors described here.
 
 ## The engine
 

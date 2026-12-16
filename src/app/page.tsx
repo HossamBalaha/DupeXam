@@ -5,10 +5,8 @@ import { SiteShell, SITE_LINKS } from "@/components/site/site-shell";
 import packageJson from "../../package.json";
 
 /**
- * The PUBLIC LANDING PAGE — the marketing front door of DupeXam, mirroring the Praxam
- * site architecture: the hero with the three CTAs (open the workbench, take the tour,
- * download the desktop build — the download path leads to /download/ exactly like the
- * reference), the three-step "how a scan runs" strip with miniature visuals, the six
+ * The PUBLIC LANDING PAGE — the marketing front door of DupeXam: the hero with the three CTAs (open the workbench, take the tour,
+ * download the desktop build — the download path leads to /download/), the three-step "how a scan runs" strip with miniature visuals, the six
  * feature pillars, the pipeline strip, the paths into the product, and the closing CTA.
  * The workbench itself lives at /ide/; the desktop builds land on GitHub Releases with
  * SHA-256 checksums.

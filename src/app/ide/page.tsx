@@ -642,7 +642,7 @@ function IdeShell() {
   const scanning = IsScanning(ide.scan);
   // ── THE DESKTOP CLOSE GUARD — the IDE-styled exit confirmation (the desktop shell asks
   // through window.dupexamDesktopClosePrompt before the window may actually close; the
-  // native fallback dialog only runs when this bridge is absent — the same Praxam contract).
+  // native fallback dialog only runs when this bridge is absent — the same desktop contract).
   const [desktopExitPrompt, setDesktopExitPrompt] = React.useState(false);
   // The clean-scan summary dialog open flag (the Show-the-summary button on the clean-tree empty state).
   const [summaryDialogOpen, setSummaryDialogOpen] = React.useState(false);

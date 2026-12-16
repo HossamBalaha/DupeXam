@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-The annotated repository tree of the application: every directory and file with a one-to-three-line note — the src/app pages (landing, download hub, IDE shell), the components (the dupexam workbench chrome, the site shell, the nine shadcn-style UI primitives), the 24 engine modules under src/lib/dupexam/, the 19 test suites, the launch and release scripts, the public assets, and the .github workflows. The closing Conventions section states the code rules: strict TypeScript, the useIde context over prop drilling, theme values reaching the DOM as CSS variables through ThemeToCssVars, and every menubar, sidebar and dialog string flowing through the central string table. Use it to find where a responsibility lives before reading the code.
+The annotated repository tree of the application: every directory and file with a one-to-three-line note — the src/app pages (landing, download hub, IDE shell), the components (the dupexam workbench chrome, the site shell, the nine shadcn-style UI primitives), the 24 engine modules under src/lib/dupexam/, the 20 test suites, the launch and release scripts, the public assets, and the .github workflows. The closing Conventions section states the code rules: strict TypeScript, the useIde context over prop drilling, theme values reaching the DOM as CSS variables through ThemeToCssVars, and every menubar, sidebar and dialog string flowing through the central string table. Use it to find where a responsibility lives before reading the code.
 ```
 
 {guilabel} The annotated repository tree of the application.

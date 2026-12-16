@@ -6,7 +6,7 @@ Usage:
     python scripts/gen-favicons.py        (or: bun run gen:favicons)
 
 Resolves `public/` relative to this script's location, so it runs
-from any clone / checkout / sandbox — the same contract the Praxam
+from any clone / checkout / sandbox — the same contract the desktop
 build pipeline carries (python scripts/gen-favicons.py && bun run
 build && bun scripts/dereference-standalone.js && bunx electron-builder).
 

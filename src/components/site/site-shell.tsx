@@ -1,6 +1,6 @@
 "use client";
 
-/** SiteShell — the shared chrome for every PUBLIC marketing page (the landing page and the download hub), mirroring the Praxam site architecture: a sticky responsive header (inline links on desktop, a hamburger overlay on mobile — no horizontal scrolling at any width, keyboard reachable, closes on outside click and Escape), a light/dark theme toggle persisted to the SAME settings key the IDE reads (the visitor's choice carries into the workbench), a three-column footer (Product / Resources / Project) with the coffee QR and the version line, and a scroll-to-top affordance that only appears after the main page passes 300px. */
+/** SiteShell — the shared chrome for every PUBLIC marketing page (the landing page and the download hub), carrying the full site architecture: a sticky responsive header (inline links on desktop, a hamburger overlay on mobile — no horizontal scrolling at any width, keyboard reachable, closes on outside click and Escape), a light/dark theme toggle persisted to the SAME settings key the IDE reads (the visitor's choice carries into the workbench), a three-column footer (Product / Resources / Project) with the coffee QR and the version line, and a scroll-to-top affordance that only appears after the main page passes 300px. */
 import * as React from "react";
 import Link from "next/link";
 import { Coffee, ExternalLink, GitBranch, Menu, Moon, Sun, X } from "lucide-react";

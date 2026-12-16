@@ -10,7 +10,7 @@ From version bump to tagged archive in five steps: update the version in its fiv
 1. Decide the version (SemVer). Update it in every carrier: `package.json`, `src/lib/dupexam/config.ts` (`APP_VERSION`), `CITATION.cff`, `docs/conf.py`, and the service-worker cache name in `public/sw.js`.
 2. Update `CHANGELOG.md` under the version heading with the release notes.
 3. Run every gate: `bun run check` — lint, typecheck (`tsc --noEmit`), and the vitest suites in one command.
-4. Commit, then tag `vX.Y.Z`. Two workflows pick the tag up: **Release** (`release.yml`) verifies the tests, the production build, and the lint/type contracts, builds the delivery archive with `bun run zip`, and publishes it as a GitHub Release with generated notes; **Release desktop** (`release-desktop.yml`) builds the Electron installers on the ubuntu, windows and macos runners and attaches the binaries, the `latest*.yml` update feeds, the `.blockmap` delta files and a `.sha256` checksum file for every artifact to the GitHub Release (see [Desktop app](../guide/desktop.md)).
+4. Commit, then tag `vX.Y.Z`. The **Release** workflow (`release.yml`) picks the tag up, runs the full verification gate, builds the delivery archive with `bun run zip`, drafts the release with the changelog section — and only once that draft exists, dispatches **Release desktop** (`release-desktop.yml`, which deliberately carries no tag trigger of its own) on the same tag ref. The desktop matrix builds the Electron installers on the ubuntu, windows and macos runners, uploads every Portable/Setup pair as workflow artifacts on the Actions run, and attaches the binaries, the `latest*.yml` update feeds, the `.blockmap` delta files and the per-platform `checksums-<platform>.txt` SHA-256 file to the GitHub Release (see [Desktop app](../guide/desktop.md)). A final publish job flips the draft only after every platform attached — publishing stays a reviewed, human-visible act.
 5. Verify the Pages deployment of the new version — the Pages workflow builds the real application tree (the landing page, the download hub, the workbench at `/ide/`) with bun and deploys it.
 
 The CI workflow (`ci.yml`) runs on every push and pull request with the same bun gate — install on the frozen lockfile, test, build, lint, typecheck, and an HTTP-200 smoke on the production server at port 3458 — so a broken gate stops the release before the tag.
@@ -28,7 +28,7 @@ sequenceDiagram
   R->>R: create the DRAFT release
   R->>D: dispatch (the draft exists first)
   D->>D: build the matrix<br/>(win · linux · macos)
-  D->>D: attach binaries + feeds +<br/>.sha256 checksums
+  D->>D: attach binaries + feeds +<br/>checksums-<platform>.txt
   D->>R: publish — the draft flips only<br/>after every platform attached
 ```
 
@@ -51,4 +51,4 @@ bunx electron-builder --win --publish never  # dist-desktop/: the Portable.exe +
 
 The icon stage assembles the ICO containers byte-by-byte and self-verifies their directories (`scripts/gen-favicons.py` re-reads every written file and exits non-zero on a wrong entry set): under current Pillow its predecessor's Pillow-writer call degenerated `public/icon.ico` into a single 16×16 entry, electron-builder rejected the run with "Icon must be at least 256×256 pixels", and the chain exported nothing — the verification now fails at the source, before any packaging step spends minutes on a doomed run.
 
-A **local** Windows build runs the chain as-is on Windows; building the Windows targets from Linux or macOS additionally needs `wine` for the NSIS step (electron-builder's documented requirement — the CI matrix avoids it by building each platform on its own runner, and the portable target itself needs no wine). Every artifact gains a `.sha256` sidecar; the release body explains the unsigned-build prompt and the per-platform verify commands (see [Desktop app](../guide/desktop.md)).
+A **local** Windows build runs the chain as-is on Windows; building the Windows targets from Linux or macOS additionally needs `wine` for the NSIS step (electron-builder's documented requirement — the CI matrix avoids it by building each platform on its own runner, and the portable target itself needs no wine). Every release ships the per-platform `checksums-<platform>.txt` SHA-256 file; the release body explains the unsigned-build prompt and the per-platform verify commands (see [Desktop app](../guide/desktop.md)).

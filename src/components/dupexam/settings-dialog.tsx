@@ -369,7 +369,7 @@ export function SettingsDialog() {
   const strategyLabelOf = React.useCallback((id: string): string => STRATEGIES.find((strategy) => strategy.Id === id)?.Label ?? id, []);
   // The theme label lookup (the search results show the HUMAN label — the raw id like "catppuccin-mocha" is a key, not a value the user picked).
   const themeLabelOf = React.useCallback((id: string): string => FindTheme(id)?.Label ?? id, []);
-  // The desktop-shell bridge (null in the plain browser — the Desktop tab degrades to placeholders, exactly like the Praxam web build).
+  // The desktop-shell bridge (null in the plain browser — the Desktop tab degrades to placeholders, exactly like the plain web build).
   const desktopBridge = React.useMemo(() => GetDesktopBridge(), []);
   // The digest-cache entry count (the Persistent digest cache row's stats line — read when the dialog opens, refreshed after a clear).
   const [digestCount, setDigestCount] = React.useState<number | null>(null);
@@ -620,7 +620,7 @@ export function SettingsDialog() {
           </div>
           <DialogDescription className="mt-1">Every change applies instantly and is stored in this browser's localStorage — nothing leaves this machine.</DialogDescription>
         </DialogHeader>
-        {/* The search strip (the Praxam layout): a FULL-WIDTH relative box with the magnifier INSIDE it on the left and the Clear chip inside on the right; the scope checkbox and the live match count ride on their own line BELOW the box. */}
+        {/* The search strip: a FULL-WIDTH relative box with the magnifier INSIDE it on the left and the Clear chip inside on the right; the scope checkbox and the live match count ride on their own line BELOW the box. */}
         <div className="shrink-0 space-y-2 border-b px-6 py-2.5">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden="true" />
@@ -952,7 +952,7 @@ export function SettingsDialog() {
                       </Row>
                     </Section>
                   </TabsContent>
-                  {/* The Desktop tab (the Praxam-parity shell rows): inside the Electron shell the port / update-channel / GPU-fallback picks write dupexam-desktop.json through the preload bridge and apply at the next launch; the plain browser names the desktop-only contract instead of a dead control. */}
+                  {/* The Desktop tab (the shell rows): inside the Electron shell the port / update-channel / GPU-fallback picks write dupexam-desktop.json through the preload bridge and apply at the next launch; the plain browser names the desktop-only contract instead of a dead control. */}
                   <TabsContent value="desktop" className="mt-0 self-start">
                     <Section id="desktop-sec-shell" title="Shell">
                       <Row id="setting-row-desktop-port" label="Desktop server port" hint={desktopBridge ? `The port the desktop shell serves on (default 3458, auto-incremented when busy). Saved to the user-writable config — RESTART the app after changing it; the running server keeps its resolved port.${desktopConfig?.Source ? ` Config source: ${desktopConfig.Source}.` : ""}` : "The serving port setting exists only in the DupeXam desktop app — the web build's port belongs to whoever runs the server."} keywords="desktop port serving server shell electron window">

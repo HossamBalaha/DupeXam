@@ -73,7 +73,7 @@ bun run desktop:build    # the full chain: build → dereference → electron-bu
 
 ## The desktop build pipeline
 
-The release chain mirrors the Praxam pipeline stage for stage — four commands, each one's output feeding the next, all rerunnable independently:
+The release chain runs stage for stage — four commands, each one's output feeding the next, all rerunnable independently:
 
 ```bash
 python scripts/gen-favicons.py && bun run build && bun scripts/dereference-standalone.js && bunx electron-builder --win --publish never
@@ -98,7 +98,7 @@ flowchart LR
 
 One platform note for local runs: **the NSIS Setup step needs `wine` when it runs on Linux** (electron-builder drives the Windows resource tooling for the assisted installer through it — the plain `spawn wine ENOENT` failure names itself, and a partial `Setup.exe` stub may sit in `dist-desktop/` after it). Install it once (`sudo apt install wine64` on Debian/Ubuntu) or build the Windows target on Windows itself; the CI workflow is unaffected — the matrix builds the win target on the `windows-latest` runner, where NSIS runs natively and no wine exists. The **portable** `.exe` target needs no wine anywhere: it exported and stamped its embedded icons on a bare Linux host in verification.
 
-The icon stage needs the Python side (`cairosvg`, `Pillow` — `pip install cairosvg pillow`); `bun run gen:favicons` is the same script through the package manager. The Windows, macOS and Linux targets all read the **512×512 PNG** (`public/android-chrome-512x512.png`) — the at-least-256-px source the packager embeds into the exe, the installer, the bundle and the AppImage (the same contract Praxam ships: `win.icon` / `mac.icon` / `linux.icon` point at the one PNG, never at a small ICO). The generated desktop `icon.ico` (16–256 px, self-verified) stays checked in for tooling that prefers a real ICO. The icons are committed, so a plain `bun run desktop:build` never regenerates them — the pipeline runs the generator when the logo changes, and every artifact name below is what lands in `dist-desktop/`:
+The icon stage needs the Python side (`cairosvg`, `Pillow` — `pip install cairosvg pillow`); `bun run gen:favicons` is the same script through the package manager. The Windows, macOS and Linux targets all read the **512×512 PNG** (`public/android-chrome-512x512.png`) — the at-least-256-px source the packager embeds into the exe, the installer, the bundle and the AppImage (the packager's own requirement: `win.icon` / `mac.icon` / `linux.icon` point at the one PNG, never at a small ICO). The generated desktop `icon.ico` (16–256 px, self-verified) stays checked in for tooling that prefers a real ICO. The icons are committed, so a plain `bun run desktop:build` never regenerates them — the pipeline runs the generator when the logo changes, and every artifact name below is what lands in `dist-desktop/`:
 
 | Platform | Portable | Installer |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ The icon stage needs the Python side (`cairosvg`, `Pillow` — `pip install cair
 
 ## The desktop shell settings
 
-Settings ▸ Desktop (the Praxam-parity rows) configures the shell inside the app: in the desktop build the rows write a user-writable `dupexam-desktop.json` (under the OS user-data directory — no elevation needed, nothing under Program Files) through the desktop-config bridge; in the web build the same rows honestly say "Desktop app only" instead of a dead control. Every pick applies at the next launch:
+Settings ▸ Desktop (the shell rows) configures the shell inside the app: in the desktop build the rows write a user-writable `dupexam-desktop.json` (under the OS user-data directory — no elevation needed, nothing under Program Files) through the desktop-config bridge; in the web build the same rows honestly say "Desktop app only" instead of a dead control. Every pick applies at the next launch:
 
 | Row | What it does | Applies |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ The config file is read at boot in a fixed candidate order — the user-data cop
 | macOS | zip (portable) + dmg | x64 + arm64 |
 | Linux | AppImage + deb | x64 |
 
-The artifacts land in `dist-desktop/`. The build bundles `electron-main.js`, `preload.js`, the `.next/standalone/` tree and the `public/` assets (asar-packed), so the installer carries the whole application — no network fetch at first run. The Windows executable, the installer, the macOS bundle and the Linux AppImage carry the icon embedded from the 512 px PNG (the at-least-256 px source `win.icon` / `mac.icon` / `linux.icon` point at — the same contract Praxam ships); the generated desktop `icon.ico` (a six-entry 16–256 px ICO the favicon script writes and self-verifies) stays available for hand-tuned tooling.
+The artifacts land in `dist-desktop/`. The build bundles `electron-main.js`, `preload.js`, the `.next/standalone/` tree and the `public/` assets (asar-packed), so the installer carries the whole application — no network fetch at first run. The Windows executable, the installer, the macOS bundle and the Linux AppImage carry the icon embedded from the 512 px PNG (the at-least-256 px source `win.icon` / `mac.icon` / `linux.icon` point at — never a small ICO); the generated desktop `icon.ico` (a six-entry 16–256 px ICO the favicon script writes and self-verifies) stays available for hand-tuned tooling.
 
 ### Why the Setup.exe starts reliably
 

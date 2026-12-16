@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * The dev launcher — `next dev`. The app-wide port rule (the Praxam
- * contract): the DEFAULT port is 3458; when busy, the next port wins by
+ * The dev launcher — `next dev`. The app-wide port rule:
+ * the DEFAULT port is 3458; when busy, the next port wins by
  * INCREMENTING +1 until one is free — `next dev -p <port>` does NOT do this
  * by itself (an explicit -p flag fails hard with EADDRINUSE), so the probe
  * walks the ports here and hands the winner to Next. The chosen port is

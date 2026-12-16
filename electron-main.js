@@ -8,7 +8,7 @@ const NetModule = require("node:net");
  * by 1 until a free port is found. The first free port wins (probed
  * synchronously with a net server before the Next.js server boots), the
  * resolved port rides process.env.PORT to the server and the window loads it.
- * The preferred-port chain mirrors the Praxam shell: the DUPEXAM_PORT env
+ * The preferred-port chain for the desktop shell: the DUPEXAM_PORT env
  * override first, then the USER-DATA config (the Settings ▸ Desktop pick),
  * then the installer's config next to the exe, then the default. */
 const DEFAULT_PORT_NUMBER = 3458;
@@ -18,7 +18,7 @@ const MAX_PORT_ATTEMPTS = 100;
 const SERVER_WAIT_LIMIT_MS = 120000;
 
 /* ── THE DESKTOP CONFIG (dupexam-desktop.json) — the desktop-shell settings the
- * Settings ▸ Desktop tab reads and writes, mirroring the Praxam desktop rows:
+ * Settings ▸ Desktop tab reads and writes — the desktop rows:
  * the serving port, the update channel (stable / beta) and the GPU / ANGLE
  * fallback for broken-driver machines. The USER-DATA candidate is the
  * post-install, no-elevation pick (the settings dialog writes it); the

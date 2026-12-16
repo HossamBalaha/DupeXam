@@ -12,7 +12,7 @@ The File System Access API cannot restore a file's original modification timesta
 
 ## AI-generated code
 
-This application was produced with AI assistance under human direction, and it ships with a verification report describing what was machine-verified and what remains for manual verification on real folder data. Review the code before running destructive dispositions on important data; the MIT license places the responsibility for that review on the user.
+This application was produced with AI assistance under human direction. Review the code before running destructive dispositions on important data; the MIT license places the responsibility for that review on the user.
 
 ## Privacy
 

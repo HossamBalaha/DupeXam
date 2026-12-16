@@ -12,8 +12,8 @@
 # It deliberately has NO push-tags trigger: both workflows used to fire on the
 # tag push together, the desktop matrix finished ~15 m in while release.yml
 # reached its draft only after verify + build, and the attach step's poll lost
-# that race even on an all-green run — the same failure the Praxam pipeline
-# sequenced away.
+# that race even on an all-green run — sequencing the dispatch after the draft
+# removes the race outright.
 name: Release desktop builds
 on:
   workflow_dispatch: # Manual trigger in the GitHub Actions tab — and the dispatch release.yml uses once the draft exists.

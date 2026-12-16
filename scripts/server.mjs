@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * The production launcher — the standalone-server twin of the Praxam start
- * script. The app-wide port rule: the DEFAULT port is 3458; when busy, the
+ * The production launcher — the standalone-server start script.
+ * The app-wide port rule: the DEFAULT port is 3458; when busy, the
  * next port wins by INCREMENTING +1 until one is free (3459, 3460, …) — a
  * second DupeXam instance, a leftover dev server or any other squatter never
  * blocks the launch. An explicit PORT environment variable pins the port (no

@@ -138,7 +138,7 @@ The Data tab carries the Log section (the level floor, the ring-buffer capacity,
 
 ## Desktop (the shell tab)
 
-The Desktop tab is the exception to the localStorage rule: its rows configure the **Electron shell**, not the workbench — they persist to a user-writable `dupexam-desktop.json` through the desktop bridge (`window.dupexamDesktop.getDesktopConfig` / `setDesktopConfig` over the `dupexam:get-desktop-config` / `dupexam:set-desktop-config` IPC channels) and apply at the next launch. In the plain browser the same rows render "Desktop app only" placeholders — the same honest contract the Praxam web build carries. The rows also join the flat search, so "port", "channel", "gpu" or "angle" finds them from any tab.
+The Desktop tab is the exception to the localStorage rule: its rows configure the **Electron shell**, not the workbench — they persist to a user-writable `dupexam-desktop.json` through the desktop bridge (`window.dupexamDesktop.getDesktopConfig` / `setDesktopConfig` over the `dupexam:get-desktop-config` / `dupexam:set-desktop-config` IPC channels) and apply at the next launch. In the plain browser the same rows render "Desktop app only" placeholders — the same honest contract the plain web build carries. The rows also join the flat search, so "port", "channel", "gpu" or "angle" finds them from any tab.
 
 | Row | Shape | Default | Applies |
 | --- | --- | --- | --- |

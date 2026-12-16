@@ -6,7 +6,7 @@ import { SiteShell, SITE_LINKS } from "@/components/site/site-shell";
 
 /**
  * The DESKTOP DOWNLOAD HUB — the public page for the Electron builds of DupeXam,
- * mirroring the Praxam download hub surface by surface: DYNAMIC RELEASE RESOLUTION
+ * surface by surface: DYNAMIC RELEASE RESOLUTION
  * (the version this page serves is asked of the repository's latest published
  * release at render time, cached an hour through fetch revalidation — a newly
  * published release shows up here automatically, and when GitHub cannot be reached

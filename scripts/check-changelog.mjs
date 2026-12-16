@@ -3,7 +3,7 @@
  * check-changelog.mjs — the release-time CHANGELOG + CITATION cross-check.
  *
  * The machine-checkable guard behind the changelog discipline (the structure
- * a release must hold BEFORE it ships — the same contract the Praxam pipeline
+ * a release must hold BEFORE it ships — the same contract the release pipeline
  * carries):
  *   1. exactly ONE "## [version] - date" heading per version (no duplicate
  *      version sections, no round/iteration wording in ANY heading — the

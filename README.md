@@ -4,7 +4,7 @@
 
 # DupeXam
 
-> **Why the name?** *DupeXam* takes the **Dupe** from *duplicate*, the **X** from *removal*, and the **-am** ending from *Hossam* — the same ending family as *Praxam*, its sibling IDE.
+> **Why the name?** *DupeXam* takes the **Dupe** from *duplicate*, the **X** from *removal*, and the **-am** ending from *Hossam*.
 
 ### The local-first duplicate file workbench — five-stage checksum verification, 21 keeper strategies, recoverable dispositions and audit logging, restyled as an IDE, entirely in your browser or as a desktop app.
 
@@ -236,7 +236,7 @@ Every setting, default, option and effect ships as the one-page [settings catalo
 
 ## 🎨 Logo
 
-One source — [`public/logo.svg`](./public/logo.svg) — generates every derivative through [`scripts/gen-favicons.py`](./scripts/gen-favicons.py): the favicon suite (16/32/96/192/512 + apple-touch + mstile), the web `favicon.ico`, the desktop `icon.ico` (16–256 px, assembled and verified byte-by-byte so a degenerate icon can never kill packaging) and the transparent `splash-logo.png`. The packager embeds the 512 px PNG as the executable/installer/bundle icon (the at-least-256 px source — the same contract Praxam ships). The [logo story and usage terms](https://dupexam.readthedocs.io/en/latest/ip-notice/) live in the docs.
+One source — [`public/logo.svg`](./public/logo.svg) — generates every derivative through [`scripts/gen-favicons.py`](./scripts/gen-favicons.py): the favicon suite (16/32/96/192/512 + apple-touch + mstile), the web `favicon.ico`, the desktop `icon.ico` (16–256 px, assembled and verified byte-by-byte so a degenerate icon can never kill packaging) and the transparent `splash-logo.png`. The packager embeds the 512 px PNG as the executable/installer/bundle icon (the at-least-256 px source the packager requires). The [logo story and usage terms](https://dupexam.readthedocs.io/en/latest/ip-notice/) live in the docs.
 
 ## 📁 Project layout
 
@@ -266,6 +266,32 @@ bun run check # lint + typecheck + the unit suites + the changelog gate, in one 
 ```
 
 224 unit tests across 20 vitest files cover the digest cores (FIPS 180-4 SHA-256 vectors including the million-'a' stream, CRC-32, FNV-1a), the WGSL GPU mirror, the scanner and criteria compiler, the engine stages, the streaming quick-hash scheduler, the live-scan contracts, the digest cache, the ZIP writer, the selector and settings contracts, the pickers, the grants machinery, and the regression gates. The gates run on bun in CI (`bun install --frozen-lockfile` → test → build → lint → typecheck, plus the production-server smoke on port 3458).
+
+### 🚦 How a tag becomes a release
+
+The five workflow files in `.github/workflows/` — what starts each one and what it does:
+
+| Workflow | Starts on | What it does |
+| --- | --- | --- |
+| **CI** (`ci.yml`) | every push / pull request / manual run | install on the frozen lockfile → test → build → lint → typecheck, plus the HTTP-200 smoke on the production server at port 3458 |
+| **Release** (`release.yml`) | a `v*` tag push (or a manual run) | re-runs the full verification gate → builds the web bundle + the delivery archive → creates the **draft** release with the changelog section → dispatches the desktop matrix on the same tag ref |
+| **Release desktop** (`release-desktop.yml`) | dispatched by Release (or a manual run — it deliberately carries no tag trigger, so the two never race) | builds the Electron app on the windows/ubuntu/macos runners → **uploads every Portable/Setup pair as workflow artifacts on the Actions run** → attaches the binaries, the update feeds and `checksums-<platform>.txt` to the release → a final **Publish** job flips the draft only after every platform attached |
+| **Pages** (`pages.yml`) | a `main` push touching the site / a published release / manual | statically exports the landing page, the download hub and the `/ide/` workbench to GitHub Pages (the download hub re-bakes the latest-release data, so it advertises the new version) |
+| **CodeQL** (`codeql.yml`) | push / pull request / a weekly schedule / manual | the javascript + python security analysis over the browser sources |
+
+```mermaid
+flowchart LR
+  T[🏷️ Tag push vX.Y.Z] --> V[Release · verify<br/>lint · typecheck · tests · changelog gate]
+  V --> B[Release · build<br/>web bundle + delivery archive]
+  B --> D[Release · draft<br/>the draft release exists]
+  D --> M[🖥️ Desktop matrix<br/>win · linux · macos]
+  M --> U[📦 Workflow artifacts<br/>on the Actions run]
+  M --> A[🔗 Attach binaries + feeds<br/>+ checksums to the release]
+  A --> P[✅ Publish<br/>the draft flips after<br/>every platform attached]
+  P --> W[🌐 Pages rebuild<br/>the download hub refreshes]
+  style T fill:#1f6feb,color:#fff
+  style P fill:#059669,color:#fff
+```
 
 ## 🤝 Contributing
 
