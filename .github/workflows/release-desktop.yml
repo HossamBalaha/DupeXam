@@ -56,17 +56,16 @@ jobs:
         run: echo "version=$(bun -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Regenerate the icon suite (icons first — the packager reads them)
-        shell: bash
-        run: |
-          # The favicon suite is GENERATED from public/logo.svg before every packaging run — the
-          # electron-builder step reads public/android-chrome-512x512.png (win/mac/linux icon) and the
-          # icons must exist at full size when the packager embeds them (the kit's DesktopPackaging
-          # contract: a missing 256px+ source is the "no icon on the exe" defect). cairosvg + Pillow
-          # are the two dependencies; a runner without Python tooling falls back to the committed
-          # icons (they are also checked in, so this step is a refresh, not a dependency).
-          python3 -m pip install --quiet cairosvg pillow
-          python3 scripts/gen-favicons.py || echo "gen-favicons refused (the committed icon suite ships as-is)"
+      # No icon-regeneration step here (the Praxam-proven desktop pipeline): the favicon
+      # suite is COMMITTED under public/ — pixel-identical to a fresh scripts/gen-favicons.py
+      # run — and the electron-builder step reads public/android-chrome-512x512.png (the
+      # ≥256px source the packager embeds into the exe, the installer, the bundle and the
+      # AppImage). A CI-side `python3 -m pip install cairosvg pillow` is exactly what killed
+      # the macOS lane: the runner's Homebrew Python is externally managed (PEP 668), pip
+      # refuses the system-wide install and the step dies BEFORE the `|| echo` fallback on
+      # the next line could ever apply — so the whole packaging matrix went red with it.
+      # The icons regenerate locally when the logo changes (the README's desktop chain:
+      # `python scripts/gen-favicons.py && ...`); CI packages the committed suite as-is.
       - name: Build Next.js & dereference standalone symlinks
         run: |
           bun run build
@@ -199,9 +198,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for i in $(seq 1 10); do
-            if gh api "repos/${{ github.repository }}/releases/tags/${{ github.ref_name }}" >/dev/null 2>&1; then
-              echo "Release for ${{ github.ref_name }} found (poll $i) — attaching into it."
+          # Loop up to ten times to wait for the release (the Praxam-proven poll:
+          # `gh release view` sees the tag's DRAFT release for a write token —
+          # attaching into a draft, never auto-publishing).
+          for pollIndex in $(seq 1 10); do
+            if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+              echo "Release for ${{ github.ref_name }} found (poll ${pollIndex}) — attaching into it."
               exit 0
             fi
             sleep 30
