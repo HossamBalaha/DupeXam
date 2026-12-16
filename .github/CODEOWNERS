@@ -1,0 +1,3 @@
+# Code ownership: reviews route to the maintainer by default.
+# The production sources carry the strict style contract; keep the review single-owner while the project is single-maintainer.
+* @HossamBalaha

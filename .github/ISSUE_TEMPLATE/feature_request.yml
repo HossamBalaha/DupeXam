@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest a tool, strategy, or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem to solve
+      description: What situation in your duplicate cleanup does the current toolset not cover?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: The proposed solution
+      description: What DupeXam should do instead, and how it should behave in the interface.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any other tools or workflows you tried.

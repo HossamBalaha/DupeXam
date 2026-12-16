@@ -1,0 +1,4 @@
+/* DupeXam documentation polish: brand-tinted admonitions and links. */
+.sidebar-brand-text { color: #059669; }
+a.reference { text-decoration-color: #10b981; }
+.admonition.tip { border-left: 3px solid #10b981; }

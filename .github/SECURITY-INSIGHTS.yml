@@ -1,0 +1,34 @@
+# SECURITY-INSIGHTS.yml — the repository's security posture summary
+# (https://github.com/ossf/security-insights-spec).
+header:
+  schema-url: https://raw.githubusercontent.com/ossf/security-insights-spec/main/spec.yaml
+  schema-version: 1.0.0
+  expiration-date: "2027-06-30T00:00:00Z"
+project:
+  name: DupeXam
+  homepage: https://hossambalaha.github.io/DupeXam/
+  admin-repo: HossamBalaha/DupeXam
+  description: The local-first duplicate file workbench — multi-stage checksum verification, matching scores, selection strategies, recovery files and audit logging, restyled as an IDE.
+  maintainers:
+    - name: Hossam Magdy Balaha
+      email: h3ossam@gmail.com
+repositories:
+  - repo-url: https://github.com/HossamBalaha/DupeXam
+    security:
+      security-policy: SECURITY.md
+      vulnerability-reporting:
+        accepts: true
+        email: h3ossam@gmail.com
+      dependency-manifests:
+        - package.json
+        - bun.lock
+    security-features:
+      - Every destructive disposition (move, trash, delete) verifies the source digest before touching a file and writes a checksum-validated .recovery manifest BEFORE the first byte moves; restores are idempotent and size/checksum verified.
+      - The Electron shell exposes its IPC bridges only to the exact local app origin (scheme + host + port) and only over absolute paths; the renderer is sandboxed with context isolation and no node integration.
+      - The workbench is local-first: no telemetry, no analytics, no network calls from the scan/hash/disposition pipeline; files never leave the machine.
+      - Dry-run mode renders the exact destination paths of every destructive action without a single side effect; the typed-DELETE gate guards permanent deletion.
+    issue-tracker:
+      url: https://github.com/HossamBalaha/DupeXam/issues
+      accepts: true
+    vulnerability-alerts:
+      dependency-review: dependabot

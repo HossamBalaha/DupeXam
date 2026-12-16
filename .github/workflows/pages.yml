@@ -1,0 +1,70 @@
+# Build the DupeXam site with bun and deploy it to GitHub Pages.
+#
+# WHAT STARTS IT — exactly three events:
+#   1. a push to `main` that touches the site (app source, the public assets,
+#      the site scripts, the build config);
+#   2. a PUBLISHED RELEASE — the download hub bakes the latest-release lookup
+#      (version, artifacts, digests) into the static HTML at build time, so the
+#      site must rebuild whenever a release goes out or it keeps advertising
+#      the previous version;
+#   3. a manual run from the Actions tab.
+# Pull-request checks and tag pushes never show a Pages run — only these three
+# events start it.
+# The site is the REAL application build: the landing page (the front door at /),
+# the download hub (/download/), and the live IDE at /ide/ — the same routes the
+# local server serves, deployed under the project's Pages base path.
+name: Deploy to GitHub Pages
+on:
+  push:
+    branches: [main]
+    paths: [src/**, public/**, scripts/**, package.json, bun.lock, next.config.ts, .github/workflows/pages.yml]
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    # A hung export must not burn GitHub's 6 h default — the mirrored cap from the reference Pages workflow.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Build the static site (Pages basePath)
+        run: bunx next build
+        env:
+          NEXT_PAGES_BASE: /DupeXam
+          NEXT_OUTPUT: export
+      - name: Assemble the deployment tree
+        run: |
+          cp -r public/. out/
+          echo DupeXam > out/.nojekyll
+          # The service-worker cache stamp (the version + the commit sha, so every deploy retires the previous non-hashed-asset cache without a manual bump).
+          VERSION=$(node -p "require('./package.json').version")
+          SHA=$(git rev-parse --short HEAD)
+          sed -i "s/dupexam-v[0-9][^\"]*/dupexam-v${VERSION}+${SHA}/" out/sw.js
+          grep -o "CACHE_NAME = .*" out/sw.js | head -1
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: out
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

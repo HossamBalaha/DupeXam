@@ -1,0 +1,135 @@
+# Release orchestration — the tag drives everything:
+#   1. the full verification gate (lint + typecheck + unit tests + the changelog gate),
+#   2. the production web build + the delivery archive,
+#   3. a DRAFT GitHub release — publishing stays a human action (review the draft, then publish),
+#   4. the desktop artifacts: THIS workflow dispatches release-desktop.yml (on the same
+#      tag ref) the moment the draft exists — the two workflows used to fire together on
+#      the tag push and race (the desktop matrix finished ~15 m in while this pipeline
+#      reaches the draft only after verify + build, so the desktop attach step polled for
+#      a release that could not exist yet and failed even on an all-green run). Sequencing
+#      the dispatch after the draft makes the order a fact, not a hope — the same contract
+#      the Praxam release pipeline carries.
+name: Release (tag → checked draft)
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+  # The draft job's last step starts the desktop builds through `gh workflow run`
+  # (the workflow_dispatch API route) — that call needs actions: write on the token.
+  actions: write
+jobs:
+  verify:
+    name: Verify (lint, typecheck, tests, changelog gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Set up bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Lint (budget-ratcheted)
+        run: bun run lint
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Unit tests
+        run: bun run test
+      - name: Changelog gate (version + date + hygiene)
+        run: node scripts/check-changelog.mjs
+  build:
+    name: Production build + delivery archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: verify
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Set up bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Build the standalone production bundle
+        run: bun run build
+      - name: Build the delivery archive
+        run: python3 scripts/BuildZip.py
+      - name: Upload the archive as a workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: delivery-archive
+          path: release/*.zip
+          if-no-files-found: error
+  draft-release:
+    name: Draft the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: build
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Download the delivery archive
+        uses: actions/download-artifact@v7
+        with:
+          name: delivery-archive
+          path: release
+      # The release body is built as FILES, never as a step output: the runner
+      # injects action inputs as env strings when it spawns the action's node
+      # process, and Linux caps ONE env string at 131,072 bytes (MAX_ARG_STRLEN)
+      # while the GitHub API also caps a release body at 125,000 characters —
+      # a big changelog section in one input string can exceed both. The body
+      # is the version's own CHANGELOG.md section (from its "## [" heading to
+      # the next one or EOF), and the whole CHANGELOG.md rides along as an asset.
+      - name: Extract the version's changelog section
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VERSION" '
+            BEGIN { found = 0 }
+            /^## \[/ {
+              if (found == 1) { exit }
+              if (index($0, "[" ver "]") > 0) { found = 1 }
+            }
+            found == 1 { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::No '## [$VERSION]' section found in CHANGELOG.md — the release body cannot be built."
+            exit 1
+          fi
+          echo "release-notes.md: $(wc -c < release-notes.md) bytes"
+      - name: Create the draft release
+        uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          name: "${{ github.ref_name }}"
+          tag_name: ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: |
+            release/*.zip
+            CHANGELOG.md
+      # The desktop builds start HERE, not on the tag push: the desktop matrix runs ~15 m
+      # while this pipeline needs verify + build before the draft exists, and the desktop
+      # attach step's ~5 m poll loses that race even when every job is green. workflow_dispatch
+      # is one of the two events GITHUB_TOKEN is allowed to trigger, and dispatching on the
+      # tag keeps the run's ref refs/tags/<v>, so every tag-conditional step in the desktop
+      # workflow keeps working unchanged. If this dispatch fails, the job fails loudly — never
+      # silently skip the binaries; a human can always dispatch the workflow manually from
+      # the Actions tab.
+      - name: Start the desktop builds (the draft exists now)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh workflow run release-desktop.yml --ref "${{ github.ref_name }}"; then
+              echo "release-desktop.yml dispatched on ${{ github.ref_name }} (attempt $attempt)."
+              exit 0
+            fi
+            echo "dispatch attempt $attempt failed — retrying in 10 s."
+            sleep 10
+          done
+          echo "::error::Could not dispatch release-desktop.yml on ${{ github.ref_name }} after 3 attempts. The draft release EXISTS — dispatch 'Release desktop builds' manually from the Actions tab with ref ${{ github.ref_name }}."
+          exit 1

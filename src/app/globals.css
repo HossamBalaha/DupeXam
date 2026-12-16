@@ -1,0 +1,364 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* ── THE BORDER-COLOR DEFAULT ─────────────────────────────────────
+   Tailwind v4's preflight sets every element's border-color to
+   currentColor — bare `border` utilities then render at the TEXT
+   color. The app's own default is the theme border token. */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border, #d7dbe0);
+  }
+}
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root {
+  --radius: 0.625rem;
+  /* The DupeXam token family (dupexam-light defaults). */
+  --bg: #f7f8f9;
+  --surface: #ffffff;
+  --surface-hover: #eef0f2;
+  --border: #d7dbe0;
+  --text: #1c2128;
+  --text-muted: #5d6673;
+  --primary: #0f7b6c;
+  --primary-foreground: #ffffff;
+  --success: #1a7f37;
+  --warning: #9a6700;
+  --danger: #cf222e;
+  --skeleton-a: #eef0f2;
+  --skeleton-b: #ffffff;
+  /* The shadcn family (mirrors the app tokens). */
+  --background: #f7f8f9;
+  --foreground: #1c2128;
+  --card: #ffffff;
+  --card-foreground: #1c2128;
+  --popover: #ffffff;
+  --popover-foreground: #1c2128;
+  --primary: #0f7b6c;
+  --primary-foreground: #ffffff;
+  --secondary: #eef0f2;
+  --secondary-foreground: #1c2128;
+  --muted: #eef0f2;
+  --muted-foreground: #5d6673;
+  --accent: #eef0f2;
+  --accent-foreground: #1c2128;
+  --destructive: #cf222e;
+  --border: #d7dbe0;
+  --input: #d7dbe0;
+  --ring: #0f7b6c;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1c2128;
+  --sidebar-primary: #0f7b6c;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eef0f2;
+  --sidebar-accent-foreground: #1c2128;
+  --sidebar-border: #d7dbe0;
+  --sidebar-ring: #0f7b6c;
+  /* The layout tokens. */
+  --text-scale: 1;
+  --row-height: 34px;
+  /* The assistive filter-chain variables (composed into ONE filter declaration above). */
+  --a11y-contrast: 1;
+  --a11y-saturation: 1;
+  --a11y-cvd: none;
+}
+
+/* ─── Interface themes ───────────────────────────────────────────
+   Every block below mirrors the THEMES registry (src/lib/dupexam/themes.ts);
+   the runtime ThemeToCssVars() writes the same variables inline, so the
+   pre-paint palettes agree with the live application. The id rides the
+   data-theme attribute set by the bootstrap script in layout.tsx. */
+html[data-theme="dupexam-light"] { --bg:#f7f8f9; --surface:#ffffff; --surface-hover:#eef0f2; --border:#d7dbe0; --text:#1c2128; --text-muted:#5d6673; --primary:#0f7b6c; --primary-foreground:#ffffff; --success:#1a7f37; --warning:#9a6700; --danger:#cf222e; --skeleton-a:#eef0f2; --skeleton-b:#ffffff; --background:#f7f8f9; --foreground:#1c2128; --card:#ffffff; --card-foreground:#1c2128; --popover:#ffffff; --popover-foreground:#1c2128; --secondary:#eef0f2; --secondary-foreground:#1c2128; --muted:#eef0f2; --muted-foreground:#5d6673; --accent:#eef0f2; --accent-foreground:#1c2128; --destructive:#cf222e; --input:#d7dbe0; --ring:#0f7b6c; --sidebar:#ffffff; --sidebar-foreground:#1c2128; --sidebar-primary:#0f7b6c; --sidebar-primary-foreground:#ffffff; --sidebar-accent:#eef0f2; --sidebar-accent-foreground:#1c2128; --sidebar-border:#d7dbe0; --sidebar-ring:#0f7b6c; }
+html[data-theme="dupexam-dark"] { --bg:#0e1116; --surface:#161b22; --surface-hover:#1f2630; --border:#2d3540; --text:#e6edf3; --text-muted:#8b959f; --primary:#2dd4a7; --primary-foreground:#052e22; --success:#3fb950; --warning:#d29922; --danger:#f85149; --skeleton-a:#1f2630; --skeleton-b:#161b22; --background:#0e1116; --foreground:#e6edf3; --card:#161b22; --card-foreground:#e6edf3; --popover:#161b22; --popover-foreground:#e6edf3; --secondary:#1f2630; --secondary-foreground:#e6edf3; --muted:#1f2630; --muted-foreground:#8b959f; --accent:#1f2630; --accent-foreground:#e6edf3; --destructive:#f85149; --input:#2d3540; --ring:#2dd4a7; --sidebar:#161b22; --sidebar-foreground:#e6edf3; --sidebar-primary:#2dd4a7; --sidebar-primary-foreground:#052e22; --sidebar-accent:#1f2630; --sidebar-accent-foreground:#e6edf3; --sidebar-border:#2d3540; --sidebar-ring:#2dd4a7; }
+html[data-theme="github-light"] { --bg:#ffffff; --surface:#f6f8fa; --surface-hover:#eaeef2; --border:#d0d7de; --text:#1f2328; --text-muted:#656d76; --primary:#0969da; --primary-foreground:#ffffff; --success:#1a7f37; --warning:#9a6700; --danger:#cf222e; --skeleton-a:#eaeef2; --skeleton-b:#f6f8fa; --background:#ffffff; --foreground:#1f2328; --card:#f6f8fa; --card-foreground:#1f2328; --popover:#f6f8fa; --popover-foreground:#1f2328; --secondary:#eaeef2; --secondary-foreground:#1f2328; --muted:#eaeef2; --muted-foreground:#656d76; --accent:#eaeef2; --accent-foreground:#1f2328; --destructive:#cf222e; --input:#d0d7de; --ring:#0969da; --sidebar:#f6f8fa; --sidebar-foreground:#1f2328; --sidebar-primary:#0969da; --sidebar-primary-foreground:#ffffff; --sidebar-accent:#eaeef2; --sidebar-accent-foreground:#1f2328; --sidebar-border:#d0d7de; --sidebar-ring:#0969da; }
+html[data-theme="github-dark"] { --bg:#0d1117; --surface:#161b22; --surface-hover:#1f2630; --border:#30363d; --text:#e6edf3; --text-muted:#8b949e; --primary:#10b981; --primary-foreground:#052e22; --success:#3fb950; --warning:#d29922; --danger:#f85149; --skeleton-a:#1f2630; --skeleton-b:#161b22; --background:#0d1117; --foreground:#e6edf3; --card:#161b22; --card-foreground:#e6edf3; --popover:#161b22; --popover-foreground:#e6edf3; --secondary:#1f2630; --secondary-foreground:#e6edf3; --muted:#1f2630; --muted-foreground:#8b949e; --accent:#1f2630; --accent-foreground:#e6edf3; --destructive:#f85149; --input:#30363d; --ring:#10b981; --sidebar:#161b22; --sidebar-foreground:#e6edf3; --sidebar-primary:#10b981; --sidebar-primary-foreground:#052e22; --sidebar-accent:#1f2630; --sidebar-accent-foreground:#e6edf3; --sidebar-border:#30363d; --sidebar-ring:#10b981; }
+html[data-theme="catppuccin-latte"] { --bg:#eff1f5; --surface:#e6e9ef; --surface-hover:#dce0e8; --border:#bcc0cc; --text:#4c4f69; --text-muted:#7c7f93; --primary:#8839ef; --primary-foreground:#eff1f5; --success:#40a02f; --warning:#df8e1d; --danger:#d20f39; --skeleton-a:#dce0e8; --skeleton-b:#e6e9ef; --background:#eff1f5; --foreground:#4c4f69; --card:#e6e9ef; --card-foreground:#4c4f69; --popover:#e6e9ef; --popover-foreground:#4c4f69; --secondary:#dce0e8; --secondary-foreground:#4c4f69; --muted:#dce0e8; --muted-foreground:#7c7f93; --accent:#dce0e8; --accent-foreground:#4c4f69; --destructive:#d20f39; --input:#bcc0cc; --ring:#8839ef; --sidebar:#e6e9ef; --sidebar-foreground:#4c4f69; --sidebar-primary:#8839ef; --sidebar-primary-foreground:#eff1f5; --sidebar-accent:#dce0e8; --sidebar-accent-foreground:#4c4f69; --sidebar-border:#bcc0cc; --sidebar-ring:#8839ef; }
+html[data-theme="catppuccin-mocha"] { --bg:#1e1e2e; --surface:#181825; --surface-hover:#24243a; --border:#45475a; --text:#cdd6f4; --text-muted:#9399b2; --primary:#cba6f7; --primary-foreground:#1e1e2e; --success:#a6e3a1; --warning:#f9e2af; --danger:#f38ba8; --skeleton-a:#24243a; --skeleton-b:#181825; --background:#1e1e2e; --foreground:#cdd6f4; --card:#181825; --card-foreground:#cdd6f4; --popover:#181825; --popover-foreground:#cdd6f4; --secondary:#24243a; --secondary-foreground:#cdd6f4; --muted:#24243a; --muted-foreground:#9399b2; --accent:#24243a; --accent-foreground:#cdd6f4; --destructive:#f38ba8; --input:#45475a; --ring:#cba6f7; --sidebar:#181825; --sidebar-foreground:#cdd6f4; --sidebar-primary:#cba6f7; --sidebar-primary-foreground:#1e1e2e; --sidebar-accent:#24243a; --sidebar-accent-foreground:#cdd6f4; --sidebar-border:#45475a; --sidebar-ring:#cba6f7; }
+html[data-theme="dracula"] { --bg:#282a36; --surface:#343746; --surface-hover:#44475a; --border:#4c5166; --text:#f8f8f2; --text-muted:#a3a5b5; --primary:#bd93f9; --primary-foreground:#282a36; --success:#50fa7b; --warning:#f1fa8c; --danger:#ff5555; --skeleton-a:#44475a; --skeleton-b:#343746; --background:#282a36; --foreground:#f8f8f2; --card:#343746; --card-foreground:#f8f8f2; --popover:#343746; --popover-foreground:#f8f8f2; --secondary:#44475a; --secondary-foreground:#f8f8f2; --muted:#44475a; --muted-foreground:#a3a5b5; --accent:#44475a; --accent-foreground:#f8f8f2; --destructive:#ff5555; --input:#4c5166; --ring:#bd93f9; --sidebar:#343746; --sidebar-foreground:#f8f8f2; --sidebar-primary:#bd93f9; --sidebar-primary-foreground:#282a36; --sidebar-accent:#44475a; --sidebar-accent-foreground:#f8f8f2; --sidebar-border:#4c5166; --sidebar-ring:#bd93f9; }
+html[data-theme="nord"] { --bg:#2e3440; --surface:#3b4252; --surface-hover:#434c5e; --border:#4c566a; --text:#eceff4; --text-muted:#b9c0cc; --primary:#88c0d0; --primary-foreground:#2e3440; --success:#a3be8c; --warning:#ebcb8b; --danger:#bf616a; --skeleton-a:#434c5e; --skeleton-b:#3b4252; --background:#2e3440; --foreground:#eceff4; --card:#3b4252; --card-foreground:#eceff4; --popover:#3b4252; --popover-foreground:#eceff4; --secondary:#434c5e; --secondary-foreground:#eceff4; --muted:#434c5e; --muted-foreground:#b9c0cc; --accent:#434c5e; --accent-foreground:#eceff4; --destructive:#bf616a; --input:#4c566a; --ring:#88c0d0; --sidebar:#3b4252; --sidebar-foreground:#eceff4; --sidebar-primary:#88c0d0; --sidebar-primary-foreground:#2e3440; --sidebar-accent:#434c5e; --sidebar-accent-foreground:#eceff4; --sidebar-border:#4c566a; --sidebar-ring:#88c0d0; }
+html[data-theme="nord-light"] { --bg:#f2f4f8; --surface:#e5e9f0; --surface-hover:#d8dee9; --border:#c0cad8; --text:#2e3440; --text-muted:#5e6572; --primary:#5e81ac; --primary-foreground:#eceff4; --success:#3b7a57; --warning:#b08d3f; --danger:#bf4867; --skeleton-a:#d8dee9; --skeleton-b:#e5e9f0; --background:#f2f4f8; --foreground:#2e3440; --card:#e5e9f0; --card-foreground:#2e3440; --popover:#e5e9f0; --popover-foreground:#2e3440; --secondary:#d8dee9; --secondary-foreground:#2e3440; --muted:#d8dee9; --muted-foreground:#5e6572; --accent:#d8dee9; --accent-foreground:#2e3440; --destructive:#bf4867; --input:#c0cad8; --ring:#5e81ac; --sidebar:#e5e9f0; --sidebar-foreground:#2e3440; --sidebar-primary:#5e81ac; --sidebar-primary-foreground:#eceff4; --sidebar-accent:#d8dee9; --sidebar-accent-foreground:#2e3440; --sidebar-border:#c0cad8; --sidebar-ring:#5e81ac; }
+html[data-theme="paper-sepia"] { --bg:#f6f0e4; --surface:#efe7d6; --surface-hover:#e6d9c2; --border:#d3c4a5; --text:#3f3728; --text-muted:#7a6d54; --primary:#8a6d3b; --primary-foreground:#f6f0e4; --success:#5a7d4f; --warning:#a86f32; --danger:#a24936; --skeleton-a:#e6d9c2; --skeleton-b:#efe7d6; --background:#f6f0e4; --foreground:#3f3728; --card:#efe7d6; --card-foreground:#3f3728; --popover:#efe7d6; --popover-foreground:#3f3728; --secondary:#e6d9c2; --secondary-foreground:#3f3728; --muted:#e6d9c2; --muted-foreground:#7a6d54; --accent:#e6d9c2; --accent-foreground:#3f3728; --destructive:#a24936; --input:#d3c4a5; --ring:#8a6d3b; --sidebar:#efe7d6; --sidebar-foreground:#3f3728; --sidebar-primary:#8a6d3b; --sidebar-primary-foreground:#f6f0e4; --sidebar-accent:#e6d9c2; --sidebar-accent-foreground:#3f3728; --sidebar-border:#d3c4a5; --sidebar-ring:#8a6d3b; }
+html[data-theme="gruvbox-light"] { --bg:#fbf1c7; --surface:#f2e5bc; --surface-hover:#ebdbb2; --border:#d5c4a1; --text:#3c3836; --text-muted:#7c6f64; --primary:#b57614; --primary-foreground:#fbf1c7; --success:#79740e; --warning:#af3a03; --danger:#9d0006; --skeleton-a:#ebdbb2; --skeleton-b:#f2e5bc; --background:#fbf1c7; --foreground:#3c3836; --card:#f2e5bc; --card-foreground:#3c3836; --popover:#f2e5bc; --popover-foreground:#3c3836; --secondary:#ebdbb2; --secondary-foreground:#3c3836; --muted:#ebdbb2; --muted-foreground:#7c6f64; --accent:#ebdbb2; --accent-foreground:#3c3836; --destructive:#9d0006; --input:#d5c4a1; --ring:#b57614; --sidebar:#f2e5bc; --sidebar-foreground:#3c3836; --sidebar-primary:#b57614; --sidebar-primary-foreground:#fbf1c7; --sidebar-accent:#ebdbb2; --sidebar-accent-foreground:#3c3836; --sidebar-border:#d5c4a1; --sidebar-ring:#b57614; }
+html[data-theme="gruvbox-dark"] { --bg:#282828; --surface:#32302f; --surface-hover:#3c3836; --border:#504945; --text:#ebdbb2; --text-muted:#bdae93; --primary:#fe8019; --primary-foreground:#282828; --success:#b8bb26; --warning:#fabd2f; --danger:#fb4934; --skeleton-a:#3c3836; --skeleton-b:#32302f; --background:#282828; --foreground:#ebdbb2; --card:#32302f; --card-foreground:#ebdbb2; --popover:#32302f; --popover-foreground:#ebdbb2; --secondary:#3c3836; --secondary-foreground:#ebdbb2; --muted:#3c3836; --muted-foreground:#bdae93; --accent:#3c3836; --accent-foreground:#ebdbb2; --destructive:#fb4934; --input:#504945; --ring:#fe8019; --sidebar:#32302f; --sidebar-foreground:#ebdbb2; --sidebar-primary:#fe8019; --sidebar-primary-foreground:#282828; --sidebar-accent:#3c3836; --sidebar-accent-foreground:#ebdbb2; --sidebar-border:#504945; --sidebar-ring:#fe8019; }
+html[data-theme="solarized-light"] { --bg:#fdf6e3; --surface:#eee8d5; --surface-hover:#e4ddc8; --border:#d3cdb6; --text:#073642; --text-muted:#657b83; --primary:#268bd2; --primary-foreground:#fdf6e3; --success:#859900; --warning:#b58900; --danger:#dc322f; --skeleton-a:#e4ddc8; --skeleton-b:#eee8d5; --background:#fdf6e3; --foreground:#073642; --card:#eee8d5; --card-foreground:#073642; --popover:#eee8d5; --popover-foreground:#073642; --secondary:#e4ddc8; --secondary-foreground:#073642; --muted:#e4ddc8; --muted-foreground:#657b83; --accent:#e4ddc8; --accent-foreground:#073642; --destructive:#dc322f; --input:#d3cdb6; --ring:#268bd2; --sidebar:#eee8d5; --sidebar-foreground:#073642; --sidebar-primary:#268bd2; --sidebar-primary-foreground:#fdf6e3; --sidebar-accent:#e4ddc8; --sidebar-accent-foreground:#073642; --sidebar-border:#d3cdb6; --sidebar-ring:#268bd2; }
+html[data-theme="solarized-dark"] { --bg:#002b36; --surface:#073642; --surface-hover:#0e4552; --border:#1d4752; --text:#93a1a1; --text-muted:#7d9596; --primary:#2aa198; --primary-foreground:#002b36; --success:#859900; --warning:#b58900; --danger:#dc322f; --skeleton-a:#0e4552; --skeleton-b:#073642; --background:#002b36; --foreground:#93a1a1; --card:#073642; --card-foreground:#93a1a1; --popover:#073642; --popover-foreground:#93a1a1; --secondary:#0e4552; --secondary-foreground:#93a1a1; --muted:#0e4552; --muted-foreground:#7d9596; --accent:#0e4552; --accent-foreground:#93a1a1; --destructive:#dc322f; --input:#1d4752; --ring:#2aa198; --sidebar:#073642; --sidebar-foreground:#93a1a1; --sidebar-primary:#2aa198; --sidebar-primary-foreground:#002b36; --sidebar-accent:#0e4552; --sidebar-accent-foreground:#93a1a1; --sidebar-border:#1d4752; --sidebar-ring:#2aa198; }
+html[data-theme="cyberpunk"] { --bg:#0f0a1e; --surface:#1a1230; --surface-hover:#251a45; --border:#3d2a63; --text:#e8e0ff; --text-muted:#9a8cc2; --primary:#ff2a97; --primary-foreground:#0f0a1e; --success:#00ffa3; --warning:#ffe066; --danger:#ff5100; --skeleton-a:#251a45; --skeleton-b:#1a1230; --background:#0f0a1e; --foreground:#e8e0ff; --card:#1a1230; --card-foreground:#e8e0ff; --popover:#1a1230; --popover-foreground:#e8e0ff; --secondary:#251a45; --secondary-foreground:#e8e0ff; --muted:#251a45; --muted-foreground:#9a8cc2; --accent:#251a45; --accent-foreground:#e8e0ff; --destructive:#ff5100; --input:#3d2a63; --ring:#ff2a97; --sidebar:#1a1230; --sidebar-foreground:#e8e0ff; --sidebar-primary:#ff2a97; --sidebar-primary-foreground:#0f0a1e; --sidebar-accent:#251a45; --sidebar-accent-foreground:#e8e0ff; --sidebar-border:#3d2a63; --sidebar-ring:#ff2a97; }
+html[data-theme="matrix"] { --bg:#000800; --surface:#041804; --surface-hover:#0a260a; --border:#1b3a1b; --text:#c8f5c8; --text-muted:#6f9d6f; --primary:#00ff41; --primary-foreground:#000800; --success:#00ff41; --warning:#aacc00; --danger:#ff4b4b; --skeleton-a:#0a260a; --skeleton-b:#041804; --background:#000800; --foreground:#c8f5c8; --card:#041804; --card-foreground:#c8f5c8; --popover:#041804; --popover-foreground:#c8f5c8; --secondary:#0a260a; --secondary-foreground:#c8f5c8; --muted:#0a260a; --muted-foreground:#6f9d6f; --accent:#0a260a; --accent-foreground:#c8f5c8; --destructive:#ff4b4b; --input:#1b3a1b; --ring:#00ff41; --sidebar:#041804; --sidebar-foreground:#c8f5c8; --sidebar-primary:#00ff41; --sidebar-primary-foreground:#000800; --sidebar-accent:#0a260a; --sidebar-accent-foreground:#c8f5c8; --sidebar-border:#1b3a1b; --sidebar-ring:#00ff41; }
+html[data-theme="blueprint"] { --bg:#0b2a4a; --surface:#12365c; --surface-hover:#1c4570; --border:#2c5a8a; --text:#dce8f5; --text-muted:#8fb4d9; --primary:#4fd6ff; --primary-foreground:#0b2a4a; --success:#58d68d; --warning:#f5b041; --danger:#ff6b6b; --skeleton-a:#1c4570; --skeleton-b:#12365c; --background:#0b2a4a; --foreground:#dce8f5; --card:#12365c; --card-foreground:#dce8f5; --popover:#12365c; --popover-foreground:#dce8f5; --secondary:#1c4570; --secondary-foreground:#dce8f5; --muted:#1c4570; --muted-foreground:#8fb4d9; --accent:#1c4570; --accent-foreground:#dce8f5; --destructive:#ff6b6b; --input:#2c5a8a; --ring:#4fd6ff; --sidebar:#12365c; --sidebar-foreground:#dce8f5; --sidebar-primary:#4fd6ff; --sidebar-primary-foreground:#0b2a4a; --sidebar-accent:#1c4570; --sidebar-accent-foreground:#dce8f5; --sidebar-border:#2c5a8a; --sidebar-ring:#4fd6ff; }
+html[data-theme="rosewood"] { --bg:#241a1f; --surface:#302329; --surface-hover:#3d2b33; --border:#563d47; --text:#f0dde3; --text-muted:#b59aa5; --primary:#e56b8c; --primary-foreground:#241a1f; --success:#9ece6a; --warning:#e0c160; --danger:#ff757f; --skeleton-a:#3d2b33; --skeleton-b:#302329; --background:#241a1f; --foreground:#f0dde3; --card:#302329; --card-foreground:#f0dde3; --popover:#302329; --popover-foreground:#f0dde3; --secondary:#3d2b33; --secondary-foreground:#f0dde3; --muted:#3d2b33; --muted-foreground:#b59aa5; --accent:#3d2b33; --accent-foreground:#f0dde3; --destructive:#ff757f; --input:#563d47; --ring:#e56b8c; --sidebar:#302329; --sidebar-foreground:#f0dde3; --sidebar-primary:#e56b8c; --sidebar-primary-foreground:#241a1f; --sidebar-accent:#3d2b33; --sidebar-accent-foreground:#f0dde3; --sidebar-border:#563d47; --sidebar-ring:#e56b8c; }
+html[data-theme="alabaster"] { --bg:#f7f7f8; --surface:#ffffff; --surface-hover:#ececed; --border:#dbdbde; --text:#313235; --text-muted:#6e7377; --primary:#4a6ee0; --primary-foreground:#ffffff; --success:#389c55; --warning:#c2a032; --danger:#d65561; --skeleton-a:#ececed; --skeleton-b:#ffffff; --background:#f7f7f8; --foreground:#313235; --card:#ffffff; --card-foreground:#313235; --popover:#ffffff; --popover-foreground:#313235; --secondary:#ececed; --secondary-foreground:#313235; --muted:#ececed; --muted-foreground:#6e7377; --accent:#ececed; --accent-foreground:#313235; --destructive:#d65561; --input:#dbdbde; --ring:#4a6ee0; --sidebar:#ffffff; --sidebar-foreground:#313235; --sidebar-primary:#4a6ee0; --sidebar-primary-foreground:#ffffff; --sidebar-accent:#ececed; --sidebar-accent-foreground:#313235; --sidebar-border:#dbdbde; --sidebar-ring:#4a6ee0; }
+html[data-theme="high-contrast-light"] { --bg:#ffffff; --surface:#ffffff; --surface-hover:#e9e9e9; --border:#000000; --text:#000000; --text-muted:#333333; --primary:#000000; --primary-foreground:#ffffff; --success:#006600; --warning:#8a6d00; --danger:#cc0000; --skeleton-a:#e9e9e9; --skeleton-b:#ffffff; --background:#ffffff; --foreground:#000000; --card:#ffffff; --card-foreground:#000000; --popover:#ffffff; --popover-foreground:#000000; --secondary:#e9e9e9; --secondary-foreground:#000000; --muted:#e9e9e9; --muted-foreground:#333333; --accent:#e9e9e9; --accent-foreground:#000000; --destructive:#cc0000; --input:#000000; --ring:#000000; --sidebar:#ffffff; --sidebar-foreground:#000000; --sidebar-primary:#000000; --sidebar-primary-foreground:#ffffff; --sidebar-accent:#e9e9e9; --sidebar-accent-foreground:#000000; --sidebar-border:#000000; --sidebar-ring:#000000; }
+html[data-theme="high-contrast-dark"] { --bg:#000000; --surface:#000000; --surface-hover:#1a1a1a; --border:#ffffff; --text:#ffffff; --text-muted:#cccccc; --primary:#00ff88; --primary-foreground:#000000; --success:#00ff88; --warning:#ffd866; --danger:#ff4b4b; --skeleton-a:#1a1a1a; --skeleton-b:#000000; --background:#000000; --foreground:#ffffff; --card:#000000; --card-foreground:#ffffff; --popover:#000000; --popover-foreground:#ffffff; --secondary:#1a1a1a; --secondary-foreground:#ffffff; --muted:#1a1a1a; --muted-foreground:#cccccc; --accent:#1a1a1a; --accent-foreground:#ffffff; --destructive:#ff4b4b; --input:#ffffff; --ring:#00ff88; --sidebar:#000000; --sidebar-foreground:#ffffff; --sidebar-primary:#00ff88; --sidebar-primary-foreground:#000000; --sidebar-accent:#1a1a1a; --sidebar-accent-foreground:#ffffff; --sidebar-border:#ffffff; --sidebar-ring:#00ff88; }
+
+/* ── The IDE shell ─────────────────────────────────────────────── */
+html {
+  font-size: calc(16px * var(--text-scale, 1));
+}
+
+html[data-density="compact"] { --row-height: 28px; }
+html[data-density="default"] { --row-height: 34px; }
+html[data-density="relaxed"] { --row-height: 42px; }
+
+html[data-font="mono"] body { font-family: var(--font-mono), ui-monospace, monospace; }
+html[data-font="serif"] body { font-family: ui-serif, Georgia, serif; }
+html[data-font="rounded"] body { font-family: ui-rounded, "SF Pro Rounded", system-ui; }
+
+html[data-dyslexia="on"] body { font-family: "Comic Sans MS", "Comic Neue", "OpenDyslexic", "Atkinson Hyperlegible", "Andika", ui-sans-serif, sans-serif; letter-spacing: 0.04em; word-spacing: 0.08em; }
+
+html[data-numbers="tabular"] .tabular,
+html[data-numbers="tabular"] [role="status"],
+html[data-numbers="tabular"] [role="menuitem"],
+html[data-numbers="tabular"] [role="menuitemcheckbox"],
+html[data-numbers="tabular"] [role="menuitemradio"],
+html[data-numbers="tabular"] [role="gridcell"],
+html[data-numbers="tabular"] [role="cell"],
+html[data-numbers="tabular"] [data-tutorial="status"] { font-variant-numeric: tabular-nums; }
+
+/* The app shell: full viewport, zero page scroll, inner scroll only. */
+.dupexam-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* The one scrollbar contract: thin, themed, on inner panes only. */
+.dupexam-scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.dupexam-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.dupexam-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.dupexam-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* The split gutters (pointer-drag resizing, ARIA separators). */
+.dupexam-split-gutter {
+  flex: 0 0 4px;
+  background: var(--border);
+  cursor: col-resize;
+  position: relative;
+  transition: background 150ms ease;
+}
+.dupexam-split-gutter:hover,
+.dupexam-split-gutter[data-active="true"] {
+  background: var(--primary);
+}
+
+/* The focus mode: hides the sources sidebar, the output panel and the status footer so the
+   results table owns the viewport (Alt+F and the command palette toggle it). */
+html.dupexam-focus-mode aside[data-tutorial="sidebar"],
+html.dupexam-focus-mode .dupexam-split-gutter,
+html.dupexam-focus-mode [data-tutorial="bottom"],
+html.dupexam-focus-mode [data-tutorial="status"] {
+  display: none !important;
+}
+html.dupexam-focus-mode .dupexam-hide-on-focus-mode { display: none !important; }
+
+/* The menubar row: the horizontal chrome strip — no scrollbars, the rail keeps one row. */
+.dupexam-menubar-row { overflow: hidden; }
+
+/* The settings search highlight: the jump-from-search ring on the target row (2s, motion-aware). */
+.settings-row-highlight {
+  /* The search-jump ring: a 3px accent border OUTSIDE the row box plus a soft fill — wide enough to read at a glance, offset outward so it never touches the row text (the rows carry their own px-3 padding too). */
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 12%, transparent);
+  animation: settings-row-pulse 0.6s ease-in-out 2;
+}
+@keyframes settings-row-pulse {
+  0%, 100% { outline-color: var(--primary); }
+  50% { outline-color: color-mix(in srgb, var(--primary) 35%, transparent); }
+}
+html[data-motion="reduced"] .settings-row-highlight { animation: none; }
+
+/* The skeleton loading classes (the universal skeleton rule). */
+.dupexam-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--skeleton-b);
+  border-radius: calc(var(--radius) - 4px);
+}
+.dupexam-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, var(--skeleton-a), transparent);
+  animation: dupexam-sweep 1.4s ease infinite;
+}
+@keyframes dupexam-sweep {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* The live-scan progress animations (the Scan tab's running card). */
+.dupexam-scan-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.dupexam-scan-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface-hover) 90%, transparent), transparent);
+  animation: dupexam-scan-flow 1.5s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes dupexam-scan-flow {
+  100% { transform: translateX(100%); }
+}
+html[data-motion="reduced"] .dupexam-scan-shimmer::after { animation: none; }
+.dupexam-scan-pulse {
+  animation: dupexam-scan-beat 1.4s ease-in-out infinite;
+}
+@keyframes dupexam-scan-beat {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+html[data-motion="reduced"] .dupexam-scan-pulse { animation: none; }
+
+/* The score cell colors. */
+.score-high { color: var(--success); }
+.score-mid { color: var(--warning); }
+.score-low { color: var(--text-muted); }
+
+/* The log level colors. */
+.log-debug { color: var(--text-muted); }
+.log-info { color: var(--text); }
+.log-warn { color: var(--warning); }
+.log-error { color: var(--danger); }
+.log-critical { color: var(--danger); font-weight: 700; }
+
+/* The row state marks. */
+.row-keeper { background: color-mix(in srgb, var(--success) 14%, var(--surface)); }
+.row-selected { background: color-mix(in srgb, var(--primary) 12%, var(--surface)); }
+.row-pinned { background: color-mix(in srgb, var(--primary) 6%, var(--surface)); box-shadow: inset 2px 0 0 var(--primary); }
+/* The grouped-table membership mark: a member row sits on the page background with slightly softened text, so the group head's surface tint and medium weight read as the parent the members indent under (the tree's two levels stay distinguishable even with no marks set). */
+.row-member { color: color-mix(in srgb, var(--text) 88%, var(--bg)); }
+
+/* ── The accessibility blocks ──────────────────────────────────── */
+html[data-contrast="high"],
+html[data-cvd="deuteranopia"],
+html[data-cvd="protanopia"],
+html[data-cvd="tritanopia"],
+html[data-muted-colors="on"] {
+  filter: contrast(var(--a11y-contrast, 1)) saturate(var(--a11y-saturation, 1)) var(--a11y-cvd, none);
+}
+html[data-contrast="high"] { --a11y-contrast: 1.25; }
+html[data-muted-colors="on"] { --a11y-saturation: 0.6; }
+html[data-cvd="deuteranopia"] { --a11y-cvd: url(#cvd-deuteranopia); }
+html[data-cvd="protanopia"] { --a11y-cvd: url(#cvd-protanopia); }
+html[data-cvd="tritanopia"] { --a11y-cvd: url(#cvd-tritanopia); }
+
+/* The reading comfort tint: a warm sepia wash over the shell surfaces. */
+body.reading-comfort,
+body.reading-comfort .dupexam-shell {
+  background: color-mix(in srgb, var(--bg) 86%, #f3e3c3);
+}
+body.reading-comfort .dupexam-shell { color: color-mix(in srgb, var(--text) 88%, #6b5334); }
+body.reading-comfort [role="dialog"], body.reading-comfort [role="menu"] { background: color-mix(in srgb, var(--surface) 92%, #f3e3c3); }
+
+/* ── The guided tour (the IDE contract) ─────────────── */
+/* The tour card (the spotlight cutout ring and the dimming backdrop are inline on the overlay; this class owns only the card's entrance). */
+.dupexam-tour-card {
+  animation: dupexam-tour-pop 160ms ease-out;
+}
+@keyframes dupexam-tour-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+/* The reduce-motion contract: the pop lands instantly. */
+html[data-motion="reduced"] .dupexam-tour-card {
+  animation: none;
+}
+/* The spotlight ring's glide (the cutout box tracks its target's rect through resizes and scrolls — the eased transition makes the follow read as motion, not teleportation). */
+.dupexam-tour-spot {
+  transition: left 140ms ease-out, top 140ms ease-out, width 140ms ease-out, height 140ms ease-out;
+}
+html[data-motion="reduced"] .dupexam-tour-spot {
+  transition: none;
+}
+/* The first-run attention pulse (the welcome card's app-wizard button on a brand-new install — a gentle ring the reader can follow to the setup wizard, never a modal they must dismiss). */
+.dupexam-tour-pulse {
+  animation: dupexam-first-run-ring 2s ease-in-out 3;
+}
+@keyframes dupexam-first-run-ring {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 45%, transparent); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 12%, transparent); }
+}
+html[data-motion="reduced"] .dupexam-tour-pulse {
+  animation: none;
+}
+
+/* ── The responsive blocks ────────────────────────────────────── */
+@media (max-width: 960px) {
+ .dupexam-hide-mobile { display: none !important; }
+}
+@media (max-width: 640px) {
+ .dupexam-shell { height: 100dvh; }
+}
+
+/* ── The a11y switches that were silently inert ───────────────────── */
+/* The large click-targets switch: every interactive control gains a 44px minimum hit area (the WCAG 2.5.5 target-size guidance) — padding grows, never the visual size, so dense rows keep their layout while touch and motor-impaired users get the target. */
+html[data-targets="large"] button:not([data-targets-keep]),
+html[data-targets="large"] [role="radio"],
+html[data-targets="large"] [role="menuitem"],
+html[data-targets="large"] [role="switch"],
+html[data-targets="large"] input[type="checkbox"],
+html[data-targets="large"] input[type="radio"] { min-height: 44px; min-width: 44px; }
+/* The underline-links switch: every in-content link carries a visible underline so link text is distinguishable by more than color. */
+html[data-links="underline"] a { text-decoration: underline; text-underline-offset: 2px; }
+/* The readable-spacing switch: the shell's vertical rhythm relaxes (paragraph and list spacing grow) so dense text blocks breathe for readers with dyslexia-adjacent or low-vision profiles. */
+html[data-spacing="readable"] p, html[data-spacing="readable"] li { margin-block: 0.75em; line-height: 1.7; }
+html[data-spacing="readable"] .dupexam-shell { --dupexam-row-gap: 0.625rem; }

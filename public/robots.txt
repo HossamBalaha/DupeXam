@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://hossambalaha.github.io/DupeXam/sitemap.xml

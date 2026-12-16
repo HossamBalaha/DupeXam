@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use DupeXam in your work or teaching, please cite it as below."
+title: "DupeXam — the local-first duplicate file workbench"
+version: 0.1.0
+abstract: >-
+  DupeXam is a local-first, browser-based duplicate file workbench delivered as a
+  Next.js IDE-style application. It scans user-granted folders through the File System
+  Access API (real folders only; there is no synthetic data path), verifies duplicates
+  with a multi-stage pipeline (exact size grouping, a head/middle/tail sampled quick
+  checksum, full SHA-256 with an optional literal byte-by-byte verification stage), scores fuzzy similar
+  matches from 0 to 100, and moves, trashes, or permanently deletes selected copies with
+  full audit logging. Moves write a checksum-protected .recovery manifest that the same
+  application can execute to return every file to its exact original location. The
+  interface is virtualized for large datasets, themeable, and equipped with an
+  accessibility suite, and every byte of processing happens locally in the browser with
+  no network activity.
+authors:
+  - family-names: Balaha
+    given-names: Hossam Magdy
+    email: h3ossam@gmail.com
+    orcid: "https://orcid.org/0000-0002-0686-4411"
+    affiliation: "University of Louisville, Bioengineering Department"
+keywords:
+  - duplicate-files
+  - file-management
+  - sha256
+  - file-system-access-api
+  - web-application
+  - local-first
+  - deduplication
+  - browser
+license: MIT
+repository-code: "https://github.com/HossamBalaha/DupeXam"
+repository-artifact: "https://hossambalaha.github.io/DupeXam/"
+type: software
+date-released: "2026-12-15"

@@ -1,0 +1,39 @@
+name: Bug report
+description: Report something that works incorrectly
+labels: [bug]
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser and version, operating system, and the DupeXam version from the status bar.
+      placeholder: Chrome 132, Windows 11, DupeXam 0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: A clear description of what happened instead of what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add folder '...'
+        2. Criteria '...'
+        3. Action '...'
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output
+      description: Paste the Log view content or the exported log, including the operation id if a disposition was involved.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Whether the folder is on a local disk or network storage, and any screenshots.

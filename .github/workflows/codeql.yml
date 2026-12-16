@@ -1,0 +1,30 @@
+# CodeQL security analysis over the browser application sources.
+name: CodeQL
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+permissions:
+  security-events: write
+  contents: read
+jobs:
+  analyze:
+    name: Analyze
+    runs-on: ubuntu-latest
+    # A hung analysis must not burn GitHub's 6 h default.
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript, python
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:javascript"

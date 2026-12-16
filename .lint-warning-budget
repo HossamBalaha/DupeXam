@@ -1,0 +1,10 @@
+# Lint warning budget: the repository hygiene checks fail when a category exceeds its budget.
+# Zero-tolerance policy for this project — raise a budget only with a justification comment.
+js-syntax-errors 0
+js-undefined-identifier 0
+html-duplicate-id 0
+html-missing-lang 0
+css-unbalanced-braces 0
+broken-local-reference 0
+placeholder-leftover 0
+budget-policy: fail-on-exceed

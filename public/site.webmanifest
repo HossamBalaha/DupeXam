@@ -1,0 +1,37 @@
+{
+  "name": "DupeXam — Duplicate File Workbench",
+  "short_name": "DupeXam",
+  "id": "./",
+  "version": "0.1.0",
+  "description": "Local-first duplicate file checker with multi-stage checksum verification, matching scores, selection strategies, recovery files, and audit logging.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f7f8f9",
+  "theme_color": "#f7f8f9",
+  "icons": [
+    {
+      "src": "android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
