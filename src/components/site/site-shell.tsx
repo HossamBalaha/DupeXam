@@ -175,7 +175,7 @@ export function SiteShell({ active, children }: { active: string; children: Reac
   const [menuOpen, setMenuOpen] = React.useState(false);
   // The footer coffee-QR viewer state.
   const [supportQrOpen, setSupportQrOpen] = React.useState(false);
-  // The Escape close + the body scroll lock while the mobile menu is open.
+  // The Escape close + the OUTSIDE-CLICK close + the body scroll lock while the mobile menu is open (the documented contract promised all three closers; the outside click was never wired, so tapping the page below left the menu — and its scroll lock — open).
   React.useEffect(() => {
     if (!menuOpen) {
       return;
@@ -185,17 +185,27 @@ export function SiteShell({ active, children }: { active: string; children: Reac
         setMenuOpen(false);
       }
     };
+    const onPointerDown = (event: PointerEvent) => {
+      // A pointer-down outside the header closes the overlay (the header owns the menu AND the hamburger, so clicks inside either stay open).
+      if (event.target instanceof Node && headerRef.current && !headerRef.current.contains(event.target)) {
+        setMenuOpen(false);
+      }
+    };
     window.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointerDown);
     document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointerDown);
       document.body.style.overflow = "";
     };
   }, [menuOpen]);
+  // The header ref (the outside-click boundary).
+  const headerRef = React.useRef<HTMLElement | null>(null);
   return (
     <div className="min-h-screen bg-background text-foreground">
       {/* ── The sticky header (responsive: inline links ≥md, a hamburger overlay below). ── */}
-      <header className="sticky top-0 z-40 border-b border-border/60 bg-background/90 backdrop-blur">
+      <header ref={headerRef} className="sticky top-0 z-40 border-b border-border/60 bg-background/90 backdrop-blur">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-4 px-4">
           <Link href="/" className="flex shrink-0 items-center gap-2 text-sm font-bold tracking-tight" aria-label="DupeXam home">
             <SiteLogo size={24} />
@@ -280,7 +290,7 @@ export function SiteShell({ active, children }: { active: string; children: Reac
               <a href={SITE_LINKS.Repo} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">GitHub</a>
               <a href={SITE_LINKS.Author} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">The author</a>
               <span className="flex flex-wrap items-center gap-2">
-                <a href={SITE_LINKS.Fund} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400">
+                <a href={SITE_LINKS.Fund} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:text-emerald-700 dark:text-emerald-400">
                   <Coffee className="size-3.5" aria-hidden="true" /> Support the project
                 </a>
                 {/* The footer coffee QR — click it to open the enlarged, phone-scannable viewer (the same asset the IDE's Help ▸ Support dialog shows). */}

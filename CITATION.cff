@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use DupeXam in your work or teaching, please cite it as below."
 title: "DupeXam — the local-first duplicate file workbench"
-version: 0.1.0
+version: 0.2.0
 abstract: >-
   DupeXam is a local-first, browser-based duplicate file workbench delivered as a
   Next.js IDE-style application. It scans user-granted folders through the File System
@@ -33,4 +33,4 @@ license: MIT
 repository-code: "https://github.com/HossamBalaha/DupeXam"
 repository-artifact: "https://hossambalaha.github.io/DupeXam/"
 type: software
-date-released: "2026-12-15"
+date-released: "2026-12-19"

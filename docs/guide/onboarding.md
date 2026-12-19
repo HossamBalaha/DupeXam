@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-The first-run surfaces in depth: the five-step app wizard (welcome, mode, criteria, theme, finish with the safety reminders) — a button-only setup that never interrupts the first load — and the eight-step spotlight guided tour (menu bar, sources sidebar, criteria, run controls, workspace, output panel, status footer, wrap-up) that starts by itself exactly once, on the very first launch. The workspace welcome card carries a first-run highlight on its Run-the-app-wizard button, the tour remembers the furthest step and offers Resume, and every surface stays re-runnable from the File, Help and Tools menus, the quick-actions strip, the welcome card, the palette, and the /ide/?tour=1 deep link. The palette's Help group carries four commands — the wizard, the tour, the documentation and the GitHub repository.
+The first-run surfaces in depth: the five-step app wizard (welcome, mode, criteria, theme, finish with the safety reminders) — a button-only setup that never interrupts the first load — and the eight-step spotlight guided tour (menu bar, sources sidebar, criteria, run controls, workspace, output panel, status footer, wrap-up) that starts by itself exactly once, on the very first launch. The workspace welcome card carries a first-run highlight on its Run-the-app-wizard button, the tour remembers the furthest step and offers Resume, and every surface stays re-runnable from the File, Help and Tools menus, the quick-actions strip, the welcome card, the palette, and the /ide/?tour=1 deep link. The palette's Help group carries five commands — the wizard, the tour, the documentation and the GitHub repository.
 ```
 
 {guilabel} The first-run surfaces: the app wizard, the guided tour, the workspace welcome card, and the palette's Help group. A **very first run always lands on the first workspace tab** (the Scan settings surface) — a tab remembered from an older session never hijacks the onboarding landing; from the second run on, the workspace restores the tab you last used.
@@ -67,6 +67,6 @@ The workspace itself is a drop zone: dragging folders over any part of it — ei
 
 ## The palette's Help group
 
-The workspace welcome card is a launchpad: **Scan a real folder** and **Open the scan setup** cards, the guided tour, the app wizard, the strategies browser, the documentation link, and — whenever a saved checkpoint exists — a one-click **Resume the saved scan** button that reloads the enumerated tree without re-walking it.
+The workspace welcome card is a launchpad: **Scan a real folder** and **Open the scan setup** cards, the guided tour, the app wizard, the strategies browser and the documentation link. The scan-checkpoint offer lives in the Sources sidebar — and only while the checkpoint's roots are still reachable (granted, or restorable from the saved session snapshot).
 
 The command palette carries a Help group with four commands: Run the app wizard, Show the guided tour, Open the documentation (https://hossambalaha.github.io/DupeXam/), and View the GitHub repository (https://github.com/HossamBalaha/DupeXam). The same four entry points sit on the Help menu alongside the keyboard shortcuts dialog and the about dialog, so onboarding and the external resources are reachable from the keyboard alone.

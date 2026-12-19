@@ -15,7 +15,7 @@ function LogLine({ entry }: { entry: LogEntry }) {
   const ide = useIde();
   // The clipboard helper.
   const lineText = `${new Date(entry.Ts).toISOString().slice(11, 23)} ${entry.Level.toUpperCase()} ${entry.Message}${entry.Detail ? ` — ${entry.Detail}` : ""}`;
-  // The keyboard copy (Enter on the focused line).
+  // The double-click copy (the line is no tab stop — 500 focusable nodes buried every real control; the context menu stays the keyboard path).
   const copyLine = () => {
     void ide.CopyToClipboard(lineText, "line");
     ide.Toast("The log line is on the clipboard.", "info", "Line copied");
@@ -23,7 +23,7 @@ function LogLine({ entry }: { entry: LogEntry }) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <div className={`log-${entry.Level} rounded-xs break-words whitespace-pre-wrap outline-none focus-visible:bg-[var(--surface-hover)] focus-visible:ring-1 focus-visible:ring-[var(--primary)]`} tabIndex={0} role="button" aria-label={`Log line ${entry.Level}: ${entry.Message} — press Enter or Space to copy`} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); copyLine(); } }}>
+        <div className={`log-${entry.Level} rounded-xs break-words whitespace-pre-wrap`} onDoubleClick={copyLine} title="Double-click copies this line — or right-click for the menu">
           <span className="mr-2 shrink-0 text-[var(--text-muted)]">{new Date(entry.Ts).toISOString().slice(11, 23)}</span>
           <span className="mr-2 inline-block w-16 shrink-0 font-semibold uppercase">{entry.Level}</span>
           <span className="break-all">{entry.Message}</span>
@@ -33,10 +33,10 @@ function LogLine({ entry }: { entry: LogEntry }) {
       <ContextMenuContent>
         <ContextMenuLabel>{entry.Level.toUpperCase()} · {new Date(entry.Ts).toISOString().slice(11, 23)}</ContextMenuLabel>
         <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => { void ide.CopyToClipboard(lineText, "line").then(() => ide.Toast("The log line is on the clipboard.", "info", "Line copied")); }}>
+        <ContextMenuItem onSelect={() => { void ide.CopyToClipboard(lineText, "line").then((wrote) => { if (wrote) { ide.Toast("The log line is on the clipboard.", "info", "Line copied"); } }); }}>
           <ClipboardCopy className="size-4" /> Copy the whole line
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => { void ide.CopyToClipboard(`${entry.Message}${entry.Detail ? ` — ${entry.Detail}` : ""}`, "line").then(() => ide.Toast("The log message is on the clipboard.", "info", "Message copied")); }}>
+        <ContextMenuItem onSelect={() => { void ide.CopyToClipboard(`${entry.Message}${entry.Detail ? ` — ${entry.Detail}` : ""}`, "line").then((wrote) => { if (wrote) { ide.Toast("The log message is on the clipboard.", "info", "Message copied"); } }); }}>
           <ClipboardCopy className="size-4" /> Copy the message only
         </ContextMenuItem>
       </ContextMenuContent>
@@ -76,13 +76,12 @@ export function LogBody({ needle = "", chipFloor = null }: { needle?: string; ch
   }, []);
   // The auto-scroll anchor.
   const tail = React.useRef<HTMLDivElement>(null);
-  // The autoscroll effect.
+  // The autoscroll effect — gated on an EMPTY search needle too: while a needle filters the log, the follow yanked the container back to the tail on every append, making the older matches the user was reading effectively unreachable.
   React.useEffect(() => {
-    // The settings-gated follow.
-    if (ide.settings.logs.autoscroll) {
+    if (ide.settings.logs.autoscroll && !settledNeedle.trim()) {
       tail.current?.scrollIntoView({ block: "end" });
     }
-  }, [entries, ide.settings.logs.autoscroll]);
+  }, [entries, ide.settings.logs.autoscroll, settledNeedle]);
   // The level floor (the settings floor is the DEFAULT; the quick chips override per view — the chip state lives with the CALLER so the chips render outside the scrolling region and never overlap the lines).
   const floor = chipFloor ?? { debug: 10, info: 20, warn: 30, error: 40 }[ide.settings.logs.level] ?? 10;
   // The needle (raw for the empty-state echo; lowered once for the filter itself — reads the SETTLED value).

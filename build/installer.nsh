@@ -48,11 +48,11 @@
   ; removed nsDialogs page; see the header comment).
   StrCpy $0 ""
   ClearErrors
-  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\com.dupexam.desktop" "DisplayVersion"
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "DisplayVersion"
   ${If} ${Errors}
     ClearErrors
     StrCpy $0 ""
-    ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\com.dupexam.desktop" "DisplayVersion"
+    ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "DisplayVersion"
   ${EndIf}
   ${If} $0 != ""
     ; A silent install (/S) skips the notice and upgrades directly.

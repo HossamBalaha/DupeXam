@@ -29,24 +29,41 @@ export function AppWizard({ onFinish }: { onFinish(startTour: boolean): void }) 
   // The next/finish navigation.
   const advance = () => {
     if (stepIndex < STEPS.length - 1) {
+      // Leaving the criteria step commits its staged drafts (the mirror writes through at step boundaries, never per keystroke).
+      stageCriteria();
+      commitCriteria();
       setStep(STEPS[stepIndex + 1]);
     }
   };
   // The live criteria mirror (the sidebar reads the criteria store — the wizard's drafts write through as they change so the two surfaces never disagree mid-wizard). The MOUNT pass is skipped: the drafts initialize FROM the current criteria, so the first write was an identical-valued no-op that still tripped the filter-only-diff flag (a bogus "Re-run changed filters" button) and could toast "criteria locked" when the wizard opened mid-scan.
-  const mirrorArmed = React.useRef(false);
-  React.useEffect(() => {
-    // The mount skip (the first pass only arms the mirror).
-    if (!mirrorArmed.current) {
-      mirrorArmed.current = true;
-      return;
+  // The deferred mirror: the criteria drafts write through ONLY when the step advances or the wizard finishes — a per-keystroke mirror armed "Re-run changed filters" for a half-typed draft the user had not committed, and a stray click on that sidebar affordance regrouped the results against it.
+  const pendingCriteria = React.useRef<{ MinSize: string; SkipHidden: boolean; Similar: boolean; VerifyBytes: boolean } | null>(null);
+  const stageCriteria = () => {
+    pendingCriteria.current = { MinSize: minSize, SkipHidden: skipHidden, Similar: similar, VerifyBytes: verify };
+  };
+  const commitCriteria = () => {
+    const staged = pendingCriteria.current;
+    pendingCriteria.current = null;
+    if (staged) {
+      ide.UpdateCriteria(staged);
     }
-    // The live write-through (the finish path needs no second apply — the mirror carries every change).
-    ide.UpdateCriteria({ MinSize: minSize, SkipHidden: skipHidden, Similar: similar, VerifyBytes: verify });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the mirror tracks the drafts only; the actions object is stable per render.
+  };
+  // The staging sweep (every draft change re-stages the current quartet — the write-through stays deferred to the step boundary).
+  React.useEffect(() => {
+    stageCriteria();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the staging tracks the drafts only.
   }, [minSize, skipHidden, similar, verify]);
+  React.useEffect(() => {
+    // The unmount commit (closing the wizard any other way — the X, Escape, a browser reload — still writes the drafts the user left standing; a closed wizard's typed size silently vanishing was the alternative).
+    return () => {
+      commitCriteria();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the commit reads the staged ref; the actions object is stable per render.
+  }, []);
 
   // The finish path: mark the wizard done, then hand the chain choice to the shell (the criteria mirror already wrote every draft through — no second apply). The startTour flag rides the button the reader picked on the finish step; the default footer button lands on the workbench alone.
   const finish = (startTour = false) => {
+    commitCriteria();
     try {
       localStorage.setItem(WIZARD_DONE_KEY, String(Date.now()));
     } catch {

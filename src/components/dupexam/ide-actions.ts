@@ -1,8 +1,9 @@
 /** The actions slice: one factory building the full actions map over the shared state writer — every side-effectful IDE action (roots, selection, dispositions, dialogs, presets, clipboard, recovery) lives here, kept out of the provider. */
 import type { FileRecord, OperationRecord, ScanCriteria, ScanPreset, ClipEntry } from "@/lib/dupexam/types";
 import { IsScanning } from "./ide-scan";
+import { IsOrganizerAnalyzing } from "@/lib/dupexam/organizer-analyzing";
 import { Selector, SelectionOps, STRATEGIES } from "@/lib/dupexam/selector";
-import { Executor, RecoveryEngine } from "@/lib/dupexam/executor";
+import { Executor, RecoveryEngine, type RecoveryManifest } from "@/lib/dupexam/executor";
 import { AllRecords } from "@/lib/dupexam/storage";
 import { Logger } from "@/lib/dupexam/logger";
 import { HasFsApi, ToScanRootRecord } from "@/lib/dupexam/fs-compat";
@@ -73,6 +74,31 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
   const write = deps.WriteState;
 
   /** The toast helper (the burst-collapse + the sound/voice mirror in one place). */
+/** The skip-reason breakdown for a disposition toast — names WHICH kind of skip dominated (42 skipped reads as a mystery; "42 already gone from the tree" reads as the answer). */
+function SkipReasonLine(reasons: { Vanished: number; Changed: number; Conflict: number; ReadOnly: number } | undefined, total: number): string {
+  if (!reasons || total === 0) {
+    return "";
+  }
+  const parts: string[] = [];
+  if (reasons.Vanished > 0) {
+    parts.push(`${reasons.Vanished.toLocaleString()} already gone from the tree (an earlier move, organization or restore took them — run a fresh scan)`);
+  }
+  if (reasons.Changed > 0) {
+    parts.push(`${reasons.Changed.toLocaleString()} changed since the scan`);
+  }
+  if (reasons.Conflict > 0) {
+    parts.push(`${reasons.Conflict.toLocaleString()} name conflicts in the destination`);
+  }
+  if (reasons.ReadOnly > 0) {
+    parts.push(`${reasons.ReadOnly.toLocaleString()} read-only sources`);
+  }
+  return parts.length ? ` — ${parts.join(", ")}` : "";
+}
+
+/** The manifest's finished-restore verdict — TRUE when the restore flag reads 1 or a legacy manifest carries the RestoredAt timestamp (one lock predicate everywhere: the load path, the restore actions, the dialog). */
+function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number } | null): boolean {
+  return manifest?.Restored === 1 || Boolean(manifest?.RestoredAt);
+}
   const toast: IdeActions["Toast"] = (message, level = "info", title = "DupeXam", action) => {
     // The toast push (auto-dismiss follows the toast-duration setting; the toasts setting gates non-critical cards).
     // A burst of same-title toasts within 1s collapses into ONE card with a count badge instead of a 20-card stack.
@@ -117,12 +143,24 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
   // The named actions map (a method can re-enter through this binding — `this` inside a method breaks the moment a consumer destructures the map, which the provider's spread invites).
   const actions: IdeActions = {
     SetTab(tab) {
-      // The tab switch + persist.
+      // The tab switch + persist (only the PERMANENT tabs persist — the closable organizer surfaces reopen on demand, never from a stale stored tab).
+      // The in-flight scan lock: the Results tab stays LOCKED while a scan runs — the board it would show is a partial snapshot of a moving tree (the groups grow stage by stage), so a click, a Ctrl+2 or a menu pick mid-scan gets the honest "wait for the settle" answer instead of a misleading half-built results view. The lock covers every entry point at once because they all route through here; the scan's OWN completion switch runs after the phase settles, so the automatic landing still works.
+      if (tab === "results" && IsScanning(read().scan)) {
+        toast("The Results tab stays locked while a scan runs — the board would be a partial snapshot. It unlocks the moment the scan settles.", "info", "Results locked during the scan");
+        return;
+      }
+      // The closable-tab guard: a switch to an organizer surface whose tab is closed (a stale chord or a raced close) OPENS the tab instead of painting an empty panel.
+      if ((tab === "organizer" || tab === "organizer-preview") && !read().organizerTabOpen && !read().organizerPreviewOpen) {
+        write((prev) => ({ ...prev, organizerTabOpen: tab === "organizer" ? true : prev.organizerTabOpen, organizerPreviewOpen: tab === "organizer-preview" ? true : prev.organizerPreviewOpen, tab }));
+        return;
+      }
       write((prev) => ({ ...prev, tab }));
-      try {
-        localStorage.setItem(LAYOUT_KEYS.tab, tab);
-      } catch {
-        // Storage unavailable — session-only memory.
+      if (tab === "scan" || tab === "results") {
+        try {
+          localStorage.setItem(LAYOUT_KEYS.tab, tab);
+        } catch {
+          // Storage unavailable — session-only memory.
+        }
       }
     },
     SetRootLoading(label) {
@@ -173,10 +211,12 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
         write((prev) => {
           // The survivors' root indices shift down past the removed slot (the grant order is the priority-folder strategy's priority).
           const shiftedFiles = patch ? patch.files!.map((file) => ({ ...file, RootIdx: file.RootIdx > idx ? file.RootIdx - 1 : file.RootIdx })) : prev.files.map((file) => ({ ...file, RootIdx: file.RootIdx > idx ? file.RootIdx - 1 : file.RootIdx }));
+          // The empty-results close-out: removing the LAST results-bearing root leaves no scan behind to describe — the scan-completed markers (lastScanCriteria, the results version, the diff flag) clear with the files, or the Results tab rendered the false "No duplicates found among 0 scanned files" card over the welcome the user just returned to.
+          const emptied = shiftedFiles.length === 0;
           return {
             ...prev,
             roots: prev.roots.filter((_, i) => i !== idx),
-            ...(patch ? { ...patch, files: shiftedFiles, scan: { ...prev.scan, FilesSeen: shiftedFiles.length, BytesSeen: shiftedFiles.reduce((acc, file) => acc + file.Size, 0), Phase: shiftedFiles.length ? prev.scan.Phase : "idle" } } : { files: shiftedFiles }),
+            ...(patch ? { ...patch, files: shiftedFiles, scan: { ...prev.scan, FilesSeen: shiftedFiles.length, BytesSeen: shiftedFiles.reduce((acc, file) => acc + file.Size, 0), Phase: emptied ? "idle" : prev.scan.Phase }, ...(emptied ? { lastScanCriteria: null, resultsVersion: null, filterOnlyDiff: false } : {}) } : { files: shiftedFiles, ...(emptied ? { lastScanCriteria: null, resultsVersion: null, filterOnlyDiff: false } : {}) }),
           };
         });
         if (removed.Mode === "input") {
@@ -230,6 +270,10 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
           suggestedStrategy: null,
           rangeAnchor: null,
           scan: { ...prev.scan, Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, BytesSeen: 0, Rate: 0, StartedAt: 0 },
+          // The scan-completed markers clear with the results — the Results tab otherwise rendered the false "No duplicates found among 0 scanned files" card right after a deliberate clear, instead of the workspace welcome.
+          lastScanCriteria: null,
+          resultsVersion: null,
+          filterOnlyDiff: false,
         }));
         inputNames.forEach((name) => {
           void DropSessionRoot(name).then(() => LoadSessionRootNames().then((names) => write((prev) => ({ ...prev, sessionRootNames: names }))));
@@ -242,7 +286,7 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
       })();
     },
     ReorderRoots(from, to) {
-      // The priority reorder (the grant order is the Keep-priority-folder strategy's priority — raise/lower from the root's context menu).
+      // The priority reorder (the grant order is the Keep-priority-folder strategy's priority — raise/lower from the root's context menu). The records' RootIdx values REMAP with the move: RootIdx indexes the roots array (ResolveParent, the results table, the priority strategies all read it positionally), so a reorder without a remap left every already-scanned record resolving under the WRONG root — the path was sliced by the wrong root name, dispositions misfired, and the priority strategy silently kept the wrong copies.
       write((prev) => {
         if (from === to || from < 0 || to < 0 || from >= prev.roots.length || to >= prev.roots.length) {
           return prev;
@@ -250,7 +294,15 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
         const roots = [...prev.roots];
         const [moved] = roots.splice(from, 1);
         roots.splice(to, 0, moved);
-        return { ...prev, roots };
+        // The old-index → new-index translation for every root slot between the two ends (a raise shifts the in-between slots DOWN by one, a lower shifts them UP).
+        const remap = new Map<number, number>();
+        const lo = Math.min(from, to);
+        const hi = Math.max(from, to);
+        for (let i = lo; i <= hi; i += 1) {
+          remap.set(i, i === from ? to : from > to ? i + 1 : i - 1);
+        }
+        const files = prev.files.map((file) => (remap.has(file.RootIdx) ? { ...file, RootIdx: remap.get(file.RootIdx) as number } : file));
+        return { ...prev, roots, files };
       });
     },
     async RefreshRoot(idx) {
@@ -325,8 +377,9 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
         return;
       }
       const state = read();
-      const names = state.roots.map((root) => root.Name);
-      const allGranted = checkpoint.RootNames.every((name) => names.includes(name));
+      // The case-insensitive root match (Windows and macOS treat PHOTOS and Photos as the same granted folder — the recovery flow's own contract; an exact-case match refused the resume over a spelling variant).
+      const namesLower = new Set(state.roots.map((root) => root.Name.toLowerCase()));
+      const allGranted = checkpoint.RootNames.every((name) => namesLower.has(name.toLowerCase()));
       if (!allGranted) {
         toast(`The checkpoint needs these roots granted first: ${checkpoint.RootNames.join(", ")}.`, "warning", "Resume blocked");
         return;
@@ -375,7 +428,9 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
         return;
       }
       // The ProtectFolder::folder form carries the protected root inline (the strategies dialog prompts for it); every other id runs plain.
-      const [plainId, protectRoot] = strategyId.split("::");
+      const strategyIdSepAt = strategyId.indexOf("::");
+      const plainId = strategyIdSepAt >= 0 ? strategyId.slice(0, strategyIdSepAt) : strategyId;
+      const protectRoot = strategyIdSepAt >= 0 ? strategyId.slice(strategyIdSepAt + 2) : "";
       // The un-rooted ProtectFolder guard: the menubar, the palette and the recent-strategy entries all land here without a folder — the old path ran the strategy anyway, kept NOTHING and selected EVERY member for disposal (the exact opposite of the intent). The same folder prompt the strategies dialog uses runs here instead.
       if (plainId === "ProtectFolder" && !protectRoot) {
         void GetModalApi().Prompt("Protect a folder", "Keep every copy inside this folder; select the copies outside it. Type the folder path as it appears in the results (e.g. MyDrive/Photos):", { placeholder: "MyDrive/Photos", confirmLabel: "Protect" }).then((folder) => {
@@ -486,7 +541,9 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
       let afterCount = 0;
       let keptCount = 0;
       // The ProtectFolder guard: the strategy keeps NOTHING without its folder (an un-rooted select-all would select every member INCLUDING the copies the user means to shield).
-      const [plainId, protectRoot] = read().settings.behavior.defaultStrategy.split("::");
+      const defaultStrategy = read().settings.behavior.defaultStrategy;
+      const defaultStrategySepAt = defaultStrategy.indexOf("::");
+      const [plainId, protectRoot] = defaultStrategySepAt >= 0 ? [defaultStrategy.slice(0, defaultStrategySepAt), defaultStrategy.slice(defaultStrategySepAt + 2)] : [defaultStrategy, ""];
       if (plainId === "ProtectFolder" && !protectRoot) {
         toast("The Protect-folder strategy needs its folder first — open the strategies dialog and pick the folder to shield.", "warning", "Protect-folder unarmed");
         return;
@@ -659,7 +716,9 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
           return prev;
         }
         // The protect-root split (the previewed "ProtectFolder::folder" form carries its root — the old pin ignored it and protected nothing).
-        const [plainId, protectRoot] = strategyId.split("::");
+        const strategyIdSepAt = strategyId.indexOf("::");
+        const plainId = strategyIdSepAt >= 0 ? strategyId.slice(0, strategyIdSepAt) : strategyId;
+        const protectRoot = strategyIdSepAt >= 0 ? strategyId.slice(strategyIdSepAt + 2) : "";
         const keepersForGroup = Selector.KeepersFor(group, prev.files, plainId, protectRoot ?? "");
         if (keepersForGroup.size === 0) {
           return prev;
@@ -803,7 +862,26 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
       write((prev) => ({ ...prev, aux: prev.aux === dialog ? null : dialog }));
     },
     OpenWizard(kind) {
-      write((prev) => ({ ...prev, wizard: kind }));
+      // The stale-tree gate: a restore, an organization or an earlier disposition moved files since this scan completed, so the selected rows may point at files that no longer sit where the scan saw them. Every disposition path (toolbar, context menu, the overview) opens through here, so ONE modal guards them all: proceed anyway, or go re-scan first. A non-stale board, an in-flight scan (the results are the previous scan's, already locked away) or an empty selection passes straight through.
+      const state = read();
+      const stale = state.scan.Phase === "done" && state.resultsVersion !== null && state.resultsVersion !== state.treeVersion && state.groups.length > 0 && state.selected.size > 0;
+      if (!stale) {
+        write((prev) => ({ ...prev, wizard: kind }));
+        return;
+      }
+      void import("@/components/dupexam/dialog-host").then(({ GetModalApi }) => GetModalApi().Confirm(
+        "The results are out of date — proceed anyway?",
+        "The tree changed after this scan: a restore, an organization or a disposition moved files, so some of the selected rows may point at files that already moved away. Acting on them can move, trash or delete the wrong files.\n\nRe-scan first for a trustworthy board, or proceed anyway (the wizard still checks each file before it acts).",
+        { destructive: true, confirmLabel: "Proceed anyway", cancelLabel: "Re-scan first" },
+      )).then((confirmed) => {
+        if (confirmed) {
+          write((prev) => ({ ...prev, wizard: kind }));
+          toast("Proceeding on the stale board — each file is still checked before it moves.", "warning", "Acting on stale results");
+        } else {
+          actions.SetTab("scan");
+          toast("Re-scan the roots first — the fresh board replaces the out-of-date rows.", "info", "Back to the scan");
+        }
+      });
     },
     CloseWizard() {
       write((prev) => ({ ...prev, wizard: null }));
@@ -858,14 +936,25 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
           Logger.Info("Move dry run complete", `${lines.length} paths`);
           return;
         }
-        if (!outcome.ManifestOk) {
-          toast(`Moved ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed), but the recovery manifest could NOT be written into “${nativeDestination.NativeName}” (permission) — the per-file log lines are the only record of this move.`, "warning", "Manifest write failed");
+        // The skip line (deliberate non-actions — changed-since-scan, name conflicts — never read as failures; the toast once reported "57 failed" for an operation where every non-move was a skip). The REASON BREAKDOWN names which kind dominated: an all-vanished board means the results were stale (an earlier disposition already took every file — the honest answer is "re-scan", not a silent zero).
+        // A REFUSAL ran nothing (the manifest could not be written before the first byte moved) — the toast names the executor's own Reason instead of claiming failed files and log lines that do not exist.
+        if (outcome.Reason) {
+          toast(outcome.Reason, "danger", "Move refused");
         } else {
-          toast(`Moved ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery manifest ${outcome.OpId}.recovery written into “${nativeDestination.NativeName}” (the folders are remembered in it).`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Move complete");
+        // The changed-source note: those files MOVED — their current bytes landed, with a fresh size + SHA-256 in the manifest (never a silent mismatch).
+        const freshBytesNote = (outcome.MovedChanged ?? 0) > 0 ? ` — ${(outcome.MovedChanged ?? 0).toLocaleString()} moved with fresh bytes (changed since the scan, re-verified at move time)` : "";
+        const skipNote = outcome.Skipped > 0 ? `, ${outcome.Skipped.toLocaleString()} skipped${SkipReasonLine(outcome.SkipReasons, outcome.Skipped)}` : "";
+        if (!outcome.ManifestOk) {
+          toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed), but the recovery manifest could NOT be written into “${nativeDestination.NativeName}” (permission) — the per-file log lines are the only record of this move.`, "warning", "Manifest write failed");
+        } else {
+          toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed)${freshBytesNote}${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery manifest ${outcome.OpId}.recovery written into “${nativeDestination.NativeName}” (the folders are remembered in it).`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Move complete");
+        }
         }
         write((prev) => {
-          const patch = PruneDisposedRecords(prev, new Set(outcome.SucceededPaths));
-          return patch ? { ...prev, ...patch } : prev;
+          // The moved files AND the vanished-source skips leave the results (a vanished row can never be moved again — leaving it selected invites the repeat-click loop where every retry reports "0 moved, N skipped").
+          const patch = PruneDisposedRecords(prev, new Set([...outcome.SucceededPaths, ...(outcome.VanishedPaths ?? [])]));
+          // A settled native move changed the tree — the epoch bumps with the prune (the organizer session and any later results compare against it). A vanished-only board ALSO bumps it: the tree changed under the results (an earlier disposition took the files), the banner is the honest answer.
+          return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) };
         });
         await deps.ScanLifecycle.RefreshOperations();
         write((prev) => ({ ...prev, wizard: null }));
@@ -894,15 +983,24 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
         return;
       }
       // The manifest-miss warning: a failed manifest write never hides behind a success toast — the destination is named either way.
-      if (!outcome.ManifestOk) {
-        toast(`Moved ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed), but the recovery manifest could NOT be written into “${handleDestination.name}” (quota or permission) — the per-file log lines are the only record of this move.`, "warning", "Manifest write failed");
-      } else {
-        toast(`Moved ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery manifest ${outcome.OpId}.recovery written into “${handleDestination.name}”.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Move complete");
+      // A REFUSAL ran nothing — the executor's own Reason is the toast (a refused browser move must not read as "N failed").
+      if (outcome.Reason) {
+        toast(outcome.Reason, "danger", "Move refused");
+        write((prev) => ({ ...prev, wizard: null }));
+        return;
       }
-      // The results refresh: the moved files leave the table, the groups re-splice, the wasted totals recompute.
+      // The skip line (the same honest counts the native toast carries, with the reason breakdown) + the changed-source note (those files MOVED their current bytes).
+      const freshBytesNote = (outcome.MovedChanged ?? 0) > 0 ? ` — ${(outcome.MovedChanged ?? 0).toLocaleString()} moved with fresh bytes (changed since the scan, re-verified at move time)` : "";
+      const skipNote = outcome.Skipped > 0 ? `, ${outcome.Skipped.toLocaleString()} skipped${SkipReasonLine(outcome.SkipReasons, outcome.Skipped)}` : "";
+      if (!outcome.ManifestOk) {
+        toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed), but the recovery manifest could NOT be written into “${handleDestination.name}” (quota or permission) — the per-file log lines are the only record of this move.`, "warning", "Manifest write failed");
+      } else {
+        toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed)${freshBytesNote}${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery manifest ${outcome.OpId}.recovery written into “${handleDestination.name}”.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Move complete");
+      }
+      // The results refresh: the moved files AND the vanished-source skips leave the table (a stale row can never move again), the groups re-splice, the wasted totals recompute — and a settled move (or a vanished-only board) bumps the tree epoch (the organizer session compares against it).
       write((prev) => {
-        const patch = PruneDisposedRecords(prev, new Set(outcome.SucceededPaths));
-        return patch ? { ...prev, ...patch } : prev;
+        const patch = PruneDisposedRecords(prev, new Set([...outcome.SucceededPaths, ...(outcome.VanishedPaths ?? [])]));
+        return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) };
       });
       await deps.ScanLifecycle.RefreshOperations();
       write((prev) => ({ ...prev, wizard: null }));
@@ -934,10 +1032,10 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
         return;
       }
       toast(`Trashed ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery is NOT possible from trash.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Trash complete");
-      // The results refresh: the trashed files leave the table.
+      // The results refresh: the trashed files leave the table — and a settled trash bumps the tree epoch.
       write((prev) => {
         const patch = PruneDisposedRecords(prev, new Set(outcome.SucceededPaths));
-        return patch ? { ...prev, ...patch } : prev;
+        return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + (outcome.Succeeded > 0 ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + (outcome.Succeeded > 0 ? 1 : 0) };
       });
       await deps.ScanLifecycle.RefreshOperations();
       write((prev) => ({ ...prev, wizard: null }));
@@ -961,30 +1059,31 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
         return;
       }
       toast(`Deleted ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — permanent, no recovery.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Delete complete");
-      // The results refresh: the deleted files leave the table.
+      // The results refresh: the deleted files leave the table — and a settled delete bumps the tree epoch.
       write((prev) => {
         const patch = PruneDisposedRecords(prev, new Set(outcome.SucceededPaths));
-        return patch ? { ...prev, ...patch } : prev;
+        return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + (outcome.Succeeded > 0 ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + (outcome.Succeeded > 0 ? 1 : 0) };
       });
       await deps.ScanLifecycle.RefreshOperations();
       write((prev) => ({ ...prev, wizard: null }));
     },
     LoadRecoveryText(text) {
-      // The recovery manifest load (a fresh manifest resets the restored lock — a different file may legitimately restore again).
+      // The recovery manifest load — the Restored flag is the primary lock (0 = restorable; 1 = finished forever), with the legacy RestoredAt timestamp honored for manifests written before the flag existed. A finished manifest loads LOCKED with the settle date named; a fresh one unlocks; a different file may legitimately restore again.
       const manifest = RecoveryEngine.LoadText(text);
       if (manifest) {
-        write((prev) => ({ ...prev, recoveryManifest: manifest, aux: "recovery", restoreReport: null, recoveryRestored: false }));
-        toast(`Recovery file ${manifest.OperationId} loaded (${manifest.Entries.length.toLocaleString()} entries).`, "success", "Recovery ready");
+        const locked = ManifestRestoreLocked(manifest);
+        write((prev) => ({ ...prev, recoveryManifest: manifest, aux: "recovery", restoreReport: null, recoveryRestored: locked }));
+        toast(locked ? `Recovery file ${manifest.OperationId} loaded — it was already used${manifest.RestoredAt ? ` (its files were put back on ${new Date(manifest.RestoredAt).toLocaleString()})` : ""}, so there is nothing left to recover. The restore buttons stay locked — load a different recovery file to restore again.` : `Recovery file ${manifest.OperationId} loaded (${manifest.Entries.length.toLocaleString()} entries, ready to restore).`, locked ? "warning" : "success", locked ? "Already used" : "Recovery ready");
         return true;
       }
       toast("That file is not a valid DupeXam recovery manifest.", "danger", "Recovery failed");
       return false;
     },
     async RestoreRecovery(rootMap) {
-      // The restored lock (the UI disables the buttons; the action refuses too so no path re-risks a finished manifest — loading another file resets it).
+      // The restored lock (the UI disables the buttons; the action refuses too so no path re-risks a finished manifest — the DURABLE RestoredAt stamp locks across sessions, the session flag covers the just-restored case).
       const lockState = read();
-      if (lockState.recoveryRestored) {
-        toast("This manifest was already restored — load a different recovery file to restore again.", "info", "Already restored");
+      if (lockState.recoveryRestored || ManifestRestoreLocked(lockState.recoveryManifest)) {
+        toast("This manifest's restore flag reads 1 — its recovery already ran and every file is back. Load a different recovery file to restore again.", "info", "Recovery already done");
         return;
       }
       // The restore execution.
@@ -992,7 +1091,9 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
       if (!state.recoveryManifest) {
         return;
       }
-      const outcome = await RecoveryEngine.Restore(state.recoveryManifest, rootMap);
+      // The narrowed manifest local (a const local keeps the non-null type through the write callback — a property access re-widens).
+      const manifest = state.recoveryManifest;
+      const outcome = await RecoveryEngine.Restore(manifest, rootMap);
       // The failure detail: the first failing lines name the exact reason the restore could not
       // run (a missing grant, a vanished file, a checksum mismatch) — the user sees WHY, not a bare count.
       const failedLines = outcome.Lines.filter((line) => line.startsWith("FAILED")).slice(0, 3);
@@ -1000,14 +1101,28 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
       toast(`Restore queued ${outcome.Succeeded.toLocaleString()} entries (${outcome.Failed.toLocaleString()} failed).${detail}`, outcome.Failed ? "warning" : "success", "Restore");
       Logger.Info("Restore finished", `${outcome.Succeeded.toLocaleString()} succeeded, ${outcome.Failed.toLocaleString()} failed, ${outcome.Lines.length.toLocaleString()} lines`);
       // The per-entry report lands in the dialog (the toast narrates; the report table explains) and a FULLY successful restore LOCKS the buttons — re-restoring a finished manifest only re-risks the files (a partial failure keeps the buttons for the retry).
-      write((prev) => ({ ...prev, restoreReport: outcome.Report, recoveryRestored: outcome.Failed === 0 && outcome.Succeeded > 0 }));
+      const settled = outcome.Failed === 0 && outcome.Succeeded > 0;
+      if (settled) {
+        // The DURABLE stamp (the IndexedDB record carries RestoredAt forever — a reload or a fresh load of the same file keeps the lock; the in-state manifest object carries it too so the dialog renders the stamped notice immediately; an ORG- prefixed manifest — an organization — also gets its on-disk .recovery stamp through the organizer's own marker).
+        let stamped: RecoveryManifest | null = null;
+        if (manifest.OperationId.startsWith("ORG-")) {
+          const { MarkOrganizeManifestRestored } = await import("@/lib/dupexam/organizer");
+          stamped = await MarkOrganizeManifestRestored(manifest.OperationId);
+        }
+        stamped = stamped ?? (await RecoveryEngine.MarkRestoredInDb(manifest.OperationId));
+        // The restore settled: the tree changed (files moved back) — the epoch bumps so the results table and any live organizer session wake their staleness banners.
+        write((prev) => ({ ...prev, restoreReport: outcome.Report, recoveryRestored: true, recoveryManifest: stamped ?? { ...manifest, RestoredAt: Date.now(), Restored: 1 } }));
+        write((prev) => ({ ...prev, treeVersion: prev.treeVersion + 1 }));
+      } else {
+        write((prev) => ({ ...prev, restoreReport: outcome.Report }));
+      }
       await deps.ScanLifecycle.RefreshOperations();
     },
     async RestoreRecoveryNative(rootPaths, destinationPath) {
-      // The restored lock (the same refusal the browser restore carries).
+      // The restored lock (the same refusal the browser restore carries — the durable stamp included).
       const lockState = read();
-      if (lockState.recoveryRestored) {
-        toast("This manifest was already restored — load a different recovery file to restore again.", "info", "Already restored");
+      if (lockState.recoveryRestored || ManifestRestoreLocked(lockState.recoveryManifest)) {
+        toast("This manifest's restore flag reads 1 — its recovery already ran and every file is back. Load a different recovery file to restore again.", "info", "Recovery already done");
         return;
       }
       // The desktop native restore execution — the remembered folders' absolute paths drive the native-fs bridge (no handle grants at all).
@@ -1015,7 +1130,9 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
       if (!state.recoveryManifest) {
         return;
       }
-      const outcome = await RecoveryEngine.RestoreNative(state.recoveryManifest, rootPaths, destinationPath);
+      // The narrowed manifest local (the same const-local contract the browser restore carries).
+      const manifest = state.recoveryManifest;
+      const outcome = await RecoveryEngine.RestoreNative(manifest, rootPaths, destinationPath);
       // The failure detail (the same first-failures contract the browser restore carries).
       const failedLines = outcome.Lines.filter((line) => line.startsWith("FAILED")).slice(0, 3);
       const detail = failedLines.length ? ` First failures: ${failedLines.join(" | ")}` : "";
@@ -1023,8 +1140,22 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
       const cleanupNote = cleanupLines.length ? ` ${cleanupLines[0]}` : "";
       toast(`Restore queued ${outcome.Succeeded.toLocaleString()} entries (${outcome.Failed.toLocaleString()} failed).${detail}${cleanupNote}`, outcome.Failed ? "warning" : "success", "Restore");
       Logger.Info("Native restore finished", `${outcome.Succeeded.toLocaleString()} succeeded, ${outcome.Failed.toLocaleString()} failed, ${outcome.Lines.length.toLocaleString()} lines`);
-      // The per-entry report lands in the dialog (the toast narrates; the report table explains) and the same full-success lock applies.
-      write((prev) => ({ ...prev, restoreReport: outcome.Report, recoveryRestored: outcome.Failed === 0 && outcome.Succeeded > 0 }));
+      // The per-entry report lands in the dialog (the toast narrates; the report table explains) and the same full-success DURABLE lock applies.
+      const settled = outcome.Failed === 0 && outcome.Succeeded > 0;
+      if (settled) {
+        // The DURABLE stamp (the IndexedDB record + the in-state manifest object; an ORG- prefixed manifest — an organization — also gets its ON-DISK .recovery stamp through the organizer's own marker, which reloads the real record by id and preserves every organizer field).
+        let stamped: RecoveryManifest | null = null;
+        if (manifest.OperationId.startsWith("ORG-")) {
+          const { MarkOrganizeManifestRestored } = await import("@/lib/dupexam/organizer");
+          stamped = await MarkOrganizeManifestRestored(manifest.OperationId);
+        }
+        stamped = stamped ?? (await RecoveryEngine.MarkRestoredInDb(manifest.OperationId));
+        // The native restore settled: the same epoch bump (the tree changed).
+        write((prev) => ({ ...prev, restoreReport: outcome.Report, recoveryRestored: true, recoveryManifest: stamped ?? { ...manifest, RestoredAt: Date.now(), Restored: 1 } }));
+        write((prev) => ({ ...prev, treeVersion: prev.treeVersion + 1 }));
+      } else {
+        write((prev) => ({ ...prev, restoreReport: outcome.Report }));
+      }
       await deps.ScanLifecycle.RefreshOperations();
     },
     async RefreshOperations() {
@@ -1211,6 +1342,72 @@ export function CreateActions(deps: ActionsDeps): IdeActions {
         toast("The sound-theme change could not be persisted (storage full or unavailable) — it applies for this session only.", "warning", "Settings not saved");
       }
       write((prev) => ({ ...prev, settings }));
+    },
+    OpenOrganizer(technique) {
+      // The Smart Organizer WORKSPACE TAB (the Organize menu's single entry — the technique pre-select rides the open; NO root requirement: the tab carries its own grant guidance when the root list is empty; the tab never persists across a reload — only the permanent tabs do).
+      write((prev) => ({ ...prev, organizerTechnique: technique ?? null, organizerTabOpen: true, tab: "organizer" }));
+    },
+    ConsumeOrganizerTechnique() {
+      // The pending hand-off clears (the tab's picker owns the technique from here).
+      write((prev) => ({ ...prev, organizerTechnique: null }));
+    },
+    CloseOrganizerTab() {
+      // The closable third tab (an in-flight run is the tab component's own guard — it asks before letting the close land; the state close falls the active tab back to Scan).
+      write((prev) => ({ ...prev, organizerTabOpen: false, tab: prev.tab === "organizer" ? (prev.organizerPreviewOpen ? "organizer-preview" : "scan") : prev.tab }));
+    },
+    OpenOrganizerPreview() {
+      // The cluster-preview tab (the closable fourth — requires a completed organizer session; the preview is the "see what is collected together before you proceed" surface).
+      if (!read().organizerSession) {
+        // The completion race: a click in the millisecond between the analysis finishing and the session landing used to read "Run an analysis first" — the honest answer for a run in flight is that the preview opens BY ITSELF when the analysis lands.
+        if (IsOrganizerAnalyzing()) {
+          toast("The analysis is still running — the cluster preview opens automatically the moment it lands.", "info", "Analysis running");
+          return;
+        }
+        toast("Run an analysis in the Smart Organizer first — the preview renders the clusters it built.", "info", "No analysis yet");
+        return;
+      }
+      write((prev) => ({ ...prev, organizerPreviewOpen: true, tab: "organizer-preview" }));
+    },
+    CloseOrganizerPreview() {
+      // The closable fourth tab (the active tab falls back to the organizer tab when the preview was active, else stays).
+      write((prev) => ({ ...prev, organizerPreviewOpen: false, tab: prev.tab === "organizer-preview" ? (prev.organizerTabOpen ? "organizer" : "scan") : prev.tab }));
+    },
+    SetOrganizerSession(session, openPreview) {
+      // The shared analysis result (the organizer tab writes it; the preview tab reads it; null clears — the preview tab closes with it). The openPreview flag lands the preview tab in the SAME write — the atomic completion path (a follow-up OpenOrganizerPreview call read the pre-render state and raced the "No analysis yet" toast against its own completion toast).
+      write((prev) => ({ ...prev, organizerSession: session, ...(session ? (openPreview ? { organizerPreviewOpen: true, tab: "organizer-preview" as const } : {}) : { organizerPreviewOpen: false, tab: prev.tab === "organizer-preview" ? (prev.organizerTabOpen ? "organizer" : "scan") : prev.tab }) }));
+    },
+    BumpTreeVersion() {
+      // The tree epoch advances (the results table and any live organizer session compare their recorded epoch against it — a mismatch renders the staleness banners until a fresh scan/re-analysis replaces their data).
+      write((prev) => ({ ...prev, treeVersion: prev.treeVersion + 1 }));
+    },
+    MarkOrganizerSessionSettled() {
+      // The session's plan organized (the Organize button disables; a fresh analysis is the only path to another run).
+      write((prev) => (prev.organizerSession ? { ...prev, organizerSession: { ...prev.organizerSession, Settled: true } } : prev));
+    },
+    OpenRuleBuilder() {
+      // The visual rule builder (its own aux surface — the rule sets it saves feed the organizer's rules technique).
+      write((prev) => ({ ...prev, aux: "rulebuilder" }));
+    },
+    async UndoLastOrganization() {
+      // The one-click undo MIMICS THE RECOVERY MODAL: the newest UNRESTORED organizer manifest loads into the SAME recovery dialog a loaded .recovery file gets — the entries preview, the remembered-folders card, the restore buttons and the per-entry report all run the identical flow, so the undo is reviewed exactly like a restore before a single byte moves back (the old inline confirm-and-replay path had no preview, no report and no lock).
+      const { LoadLastOrganizeManifest } = await import("@/lib/dupexam/organizer");
+      const record = await LoadLastOrganizeManifest();
+      if (!record) {
+        toast("No organization has ever run in this browser profile — there is nothing to undo yet.", "info", "Nothing to undo");
+        return;
+      }
+      // The all-restored case: organizations exist but every one already settled (the two cases the old single message conflated).
+      if ("AllRestored" in record) {
+        toast(`Every organization here was already fully restored — the newest (${record.LatestOperationId}) settled on ${new Date(record.LatestRestoredAt).toLocaleString()}. A finished restore never replays; run a new organization first if you want another undo.`, "info", "Nothing to undo");
+        return;
+      }
+      // The organizer manifest loads into the recovery dialog (the ORG- prefix names the organization; the destination card shows the technique label the manifest recorded — the organization's structure handled by the same restore engine that handles every .recovery file).
+      write((prev) => ({ ...prev, recoveryManifest: record.Manifest, aux: "recovery", restoreReport: null, recoveryRestored: ManifestRestoreLocked(record.Manifest) }));
+      const rootName = record.Manifest.SourceRoots[0]?.Name ?? "";
+      const okCount = record.Manifest.Entries.filter((entry) => entry.Status === "OK" || entry.Status === "Skipped").length;
+      const granted = read().roots.some((entry) => entry.Name.toLowerCase() === rootName.toLowerCase());
+      toast(`Organization ${record.OperationId} loaded into the recovery dialog — ${okCount.toLocaleString()} entries from “${record.Manifest.Destination?.Name ?? "the organized tree"}” (${record.Manifest.Destination?.StructureMode ?? "the technique"}) return to their exact original paths.${granted ? "" : ` Grant “${rootName}” there (or let the remembered folders resolve), then press Restore.`}`, "success", "The undo is ready — review it");
+      Logger.Info("The organizer undo opened in the recovery dialog", `${record.OperationId} (${okCount.toLocaleString()} entries)`);
     },
   };
   return actions;

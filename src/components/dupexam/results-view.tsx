@@ -15,7 +15,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuCheckboxIt
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Hint, HintProvider } from "@/components/dupexam/hint";
 import { TileKindFor, CaptureVideoFirstFrame } from "@/components/dupexam/gallery-media";
-import { ArrowDown, ArrowUp, ChevronsUpDown, Check, Copy, X, Trash2, FolderInput, FolderOpen, Grid2x2, ListChecks, ClipboardCopy, FileDown, File as FileGlyph, Filter, RotateCcw, CheckSquare, CornerDownRight, Pin, PinOff, Info, Diff, ChevronsUpDown as SortBoth, Rows3, LayoutGrid, Images, LayoutDashboard, Trophy, ListTree, SlidersHorizontal, Search, Undo2, ArrowDownUp, Download, Target, Loader2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Check, Copy, X, Trash2, FolderInput, FolderOpen, Grid2x2, ListChecks, ClipboardCopy, FileDown, File as FileGlyph, Filter, RotateCcw, CheckSquare, CornerDownRight, Pin, PinOff, Info, Diff, ChevronsUpDown as SortBoth, Rows3, LayoutGrid, Images, LayoutDashboard, Trophy, ListTree, SlidersHorizontal, Search, Undo2, ArrowDownUp, Download, Target, Loader2, AlertTriangle } from "lucide-react";
 import { STRATEGIES as STRATEGY_REGISTRY, STRATEGY_CATEGORIES } from "@/lib/dupexam/selector";
 
 /** The view-mode ids (the five persisted results surfaces). */
@@ -93,7 +93,8 @@ function RadioRovingHandler(event: React.KeyboardEvent<HTMLDivElement>) {
     return;
   }
   // The sibling radios (the group's own buttons, DOM order).
-  const radios = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+  // The DISABLED radios never take focus (the roving walk once landed on the disabled "Selection" radio and stalled).
+  const radios = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')).filter((radio) => !radio.disabled && radio.getAttribute("data-disabled") !== "true");
   const current = radios.indexOf(document.activeElement as HTMLButtonElement);
   let next = current;
   if (event.key === "ArrowRight") {
@@ -170,7 +171,7 @@ function KeeperCell({ idx, name, size = "md" }: { idx: number; name: string; siz
   const glyph = size === "sm" ? "size-2.5" : "size-3";
   const box = size === "sm" ? "size-4" : "size-[18px]";
   return (
-    <button type="button" onClick={onClick} aria-pressed={keeper} aria-label={keeper ? `Unmark ${name} as the keeper` : selected ? `Deselect ${name}` : `Mark ${name} as the keeper`} title={keeper ? "Tick — the keeper: protected from every bulk select. Click to unmark." : selected ? "Cross — selected for disposal. Click to deselect." : "Click to tick this file as the keeper (click the row itself to select it)"} className={`flex ${box} shrink-0 items-center justify-center rounded-full transition-colors ${keeper ? "bg-[var(--success)] text-white" : selected ? "bg-[var(--danger)] text-white" : "border border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--success)]"}`}>
+    <button type="button" onClick={onClick} aria-pressed={keeper || selected} aria-label={keeper ? `Unmark ${name} as the keeper` : selected ? `Deselect ${name}` : `Mark ${name} as the keeper`} title={keeper ? "Tick — the keeper: protected from every bulk select. Click to unmark." : selected ? "Cross — selected for disposal. Click to deselect." : "Click to tick this file as the keeper (click the row itself to select it)"} className={`flex ${box} shrink-0 items-center justify-center rounded-full transition-colors ${keeper ? "bg-[var(--success)] text-white" : selected ? "bg-[var(--danger)] text-white" : "border border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--success)]"}`}>
       {keeper ? <Check className={glyph} /> : selected ? <X className={glyph} /> : <Check className={`${glyph} opacity-0`} />}
     </button>
   );
@@ -241,7 +242,10 @@ export function ResultsView() {
   // The settled query (the per-keystroke refilter relief: the input stays instant, the group filter runs at typing speed).
   const settledQuery = useDebouncedValue(ide.filter.Query, 150);
   // The effective filter object for the MEMOIZED derivations (the settled query rides in; every other field passes through unchanged).
-  const effectiveFilter = React.useMemo(() => ({ ...ide.filter, Query: settledQuery }), [ide.filter, settledQuery]);
+  // The debounce actually engages: the memo re-derives only when a NON-QUERY filter field changed (the serialized key strips Query) or the settled query landed. UpdateFilter always writes a fresh object identity, so the old [ide.filter, settledQuery] array re-derived the whole downstream chain on every keystroke.
+  const filterKey = JSON.stringify(ide.filter, (key, value) => (key === "Query" ? undefined : value));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- ide.filter is read inside but keyed through filterKey (the identity churn is the bug being avoided); the lint rule would force it back in.
+  const effectiveFilter = React.useMemo(() => ({ ...ide.filter, Query: settledQuery }), [filterKey, settledQuery]);
   // The scroll container ref.
   const viewport = React.useRef<HTMLDivElement>(null);
   // The shift-range anchor row (the last plain-clicked member index).
@@ -489,7 +493,14 @@ export function ResultsView() {
   }, [ide.selected, ide.files, ide.groups, effectiveFilter, exportScope]);
   // The selection byte total (the live chip reads this memo — the old inline reduce re-scanned the
   // whole files array on EVERY render pass of the toolbar while a selection existed).
-  const selectionBytes = React.useMemo(() => ide.files.reduce((acc, file, idx) => (ide.selected.has(idx) ? acc + file.Size : acc), 0), [ide.files, ide.selected]);
+  // O(selected), not O(files): iterate the selection's own indices (a 500k-file scan's every row click paid a full-array pass).
+  const selectionBytes = React.useMemo(() => {
+    let total = 0;
+    ide.selected.forEach((idx) => {
+      total += ide.files[idx]?.Size ?? 0;
+    });
+    return total;
+  }, [ide.files, ide.selected]);
   // The sorted rows (the precomputed group map feeds the comparator — no per-comparison find;
   // pinned member rows float to the top regardless of the sort). */
   const sortedRows = React.useMemo(() => {
@@ -553,13 +564,15 @@ export function ResultsView() {
         return;
       }
       const inTextEntry = (event.target as HTMLElement)?.tagName === "INPUT" || (event.target as HTMLElement)?.tagName === "TEXTAREA" || (event.target as HTMLElement)?.isContentEditable;
-      if (inTextEntry || ide.tab !== "results") {
+      // The view-mode guard (the range handler used to fire on EVERY view mode — a Shift+Arrow on the Dashboard or Gallery silently re-wrote the table's selection with zero visual feedback; only the table (and the cards, which share the row list) carries the model).
+      if (inTextEntry || ide.tab !== "results" || (ide.viewMode !== "table" && ide.viewMode !== "cards")) {
         return;
       }
       event.preventDefault();
       // The VISUAL order (the same sortedRows sequence Shift+click ranges over — the old
       // file-index order disagreed with every non-natural sort and with pinned rows).
       const ordered = visualFileOrder;
+      // The anchor: the STORE's range anchor first (Shift+Arrow sets it; Shift+click reads the same source — the two paths once kept two different anchors), then the local ref.
       const anchor = ide.rangeAnchor ?? lastAnchor.current ?? ordered[0];
       if (anchor === undefined) {
         return;
@@ -572,9 +585,18 @@ export function ResultsView() {
       if (target === undefined) {
         return;
       }
-      // The cursor-follows-anchor model: extend to the target, THEN move the anchor to it (the old code re-pinned the SAME anchor every keystroke, so a Shift+Arrow run never grew past two rows).
-      ide.ExtendSelection(target, ordered[fromPos]);
+      // The LOCAL range walk (the same rows Shift+click toggles): the store's own ExtendSelection once recomputed the order as raw file-index order over the whole filtered set — a sorted or collapsed view selected a completely different scattered set.
+      const lo = Math.min(fromPos, next);
+      const hi = Math.max(fromPos, next);
+      for (let pos2 = lo; pos2 <= hi; pos2 += 1) {
+        const idx = ordered[pos2];
+        if (idx !== undefined && !ide.keepers.has(idx) && !ide.selected.has(idx)) {
+          ide.ToggleMember(idx);
+        }
+      }
+      // The cursor-follows-anchor model: the anchor moves to the target row.
       ide.SetRangeAnchor(target);
+      lastAnchor.current = target;
     };
     window.addEventListener("keydown", onRange);
     return () => window.removeEventListener("keydown", onRange);
@@ -587,10 +609,10 @@ export function ResultsView() {
   const last = Math.min(sortedRows.length, Math.ceil((scrollTop + viewHeight) / rowHeight) + OVERSCAN);
   // The windowed slice.
   const visible = sortedRows.slice(first, last);
-  // The focus reset (a reordered universe invalidates the focused row — Enter/Space used to act on whatever row landed at the old index).
+  // The focus reset (a reordered universe invalidates the focused row — Enter/Space used to act on whatever row landed at the old index; ide.pinned rides the deps because pinning reorders sortedRows too).
   React.useEffect(() => {
     setFocusRow(-1);
-  }, [rows, sortKey, sortDir]);
+  }, [rows, sortKey, sortDir, ide.pinned]);
   // The export closure (the memoized visible universe — the selection or the filtered set; the export header embeds the app version + the last scan's criteria).
   const exportAs = (format: ExportFormat) => () => {
     // The exported indices.
@@ -641,6 +663,13 @@ export function ResultsView() {
           </Button>
         </div>
  )}
+      {/* The tree-staleness banner — a restore, an organization or a disposition moved files since the scan completed; the table's rows may reference files that no longer sit where the scan saw them. */}
+      {ide.scan.Phase === "done" && ide.resultsVersion !== null && ide.resultsVersion !== ide.treeVersion && ide.groups.length > 0 && (
+        <div className="flex items-start gap-2 border-b border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] px-3 py-1.5 text-xs" role="alert">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-[var(--warning)]" aria-hidden="true" />
+          <span>The tree changed after this scan — a restore, an organization or a disposition moved files, so some rows below may point at files that moved away. Run a fresh scan before acting on them.</span>
+        </div>
+      )}
       {/* The redesigned IDE-ribbon toolbar: search + the filters popover | the view switcher | the keeper-strategy cluster | the disposition/export cluster. */}
       <HintProvider>
       <div className="flex flex-wrap items-center gap-2 border-b bg-[var(--surface)] px-3 py-2">
@@ -823,10 +852,10 @@ export function ResultsView() {
             <DropdownMenuContent align="end" className="w-64 p-2">
               <DropdownMenuLabel className="px-1 pb-1.5 pt-0 text-[10px] font-semibold uppercase tracking-wide">Export scope</DropdownMenuLabel>
               <div className="mb-2 flex overflow-hidden rounded-md border" role="radiogroup" aria-label="Export scope" onKeyDown={RadioRovingHandler}>
-                <button type="button" role="radio" aria-checked={ide.selected.size > 0 && exportScope === "auto"} onClick={() => setExportScope("auto")} disabled={!ide.selected.size} title="Export exactly the selected members" className={`flex-1 px-2 py-1 text-[11px] ${exportScope === "auto" ? "bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] font-medium text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`}>
+                <button type="button" role="radio" aria-checked={ide.selected.size > 0 && exportScope === "auto"} onClick={() => setExportScope("auto")} disabled={!ide.selected.size} title="Export exactly the selected members" className={`flex-1 px-2 py-1 text-[11px] ${ide.selected.size > 0 && exportScope === "auto" ? "bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] font-medium text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`} data-disabled={ide.selected.size ? undefined : "true"}>
                   Selection ({ide.selected.size.toLocaleString()})
                 </button>
-                <button type="button" role="radio" aria-checked={exportScope === "visible"} onClick={() => setExportScope("visible")} title="Export every row that passes the current filter, regardless of the selection" className={`flex-1 border-l px-2 py-1 text-[11px] ${exportScope === "visible" ? "bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] font-medium text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`}>
+                <button type="button" role="radio" aria-checked={exportScope === "visible" || (exportScope === "auto" && ide.selected.size === 0)} onClick={() => setExportScope("visible")} title="Export every row that passes the current filter, regardless of the selection" className={`flex-1 border-l px-2 py-1 text-[11px] ${exportScope === "visible" || (exportScope === "auto" && ide.selected.size === 0) ? "bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] font-medium text-[var(--text)]" : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`}>
                   All visible
                 </button>
               </div>
@@ -861,7 +890,7 @@ export function ResultsView() {
               }
               const active = sortKey === col.key;
               return (
-                <span key={col.key} role="columnheader" aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"} className={CellClass(col.align)}>
+                <span key={col.key} className={CellClass(col.align)}>
                   <button type="button" onClick={toggleSort(col.key as SortKey)} className={`flex items-center gap-1 ${active ? "text-[var(--text)]" : ""} hover:text-[var(--text)]`} aria-label={`Sort by ${col.label}`}>
                     {col.label}
                     {active ? (
@@ -902,7 +931,7 @@ export function ResultsView() {
       {/* The virtualized viewport (the table rows OR the group cards — one scroll container, one keyboard model). */}
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div ref={viewport} className="dupexam-scroll relative min-h-0 flex-1 outline-none" tabIndex={0} onKeyDown={onViewportKeyDown} onScroll={(event) => setScrollTop((event.target as HTMLDivElement).scrollTop)} role={viewMode === "table" ? "grid" : "group"} aria-label={viewMode === "table" ? "Duplicate results — click a row to focus it, then use the arrow keys to walk, Space to toggle, Enter for the detail card" : "Duplicate results"} aria-rowcount={viewMode === "table" ? sortedRows.length : undefined}>
+          <div ref={viewport} className="dupexam-scroll relative min-h-0 flex-1 outline-none" tabIndex={0} onKeyDown={onViewportKeyDown} onScroll={(event) => setScrollTop((event.target as HTMLDivElement).scrollTop)} role="group" aria-label={viewMode === "table" ? "Duplicate results — click a row to focus it, then use the arrow keys to walk, Space to toggle, Enter for the detail card" : "Duplicate results"}>
           {viewMode === "dashboard" ? (
             /* The overview board (the beginner dashboard — totals, where the waste lives, what to do next). */
             <DashboardBoard cards={cards} />
@@ -911,10 +940,10 @@ export function ResultsView() {
             <WinsBoard cards={cards} />
           ) : viewMode === "gallery" ? (
             /* The gallery board (one thumbnail-strip card per group — images, video first frames and typed glyph tiles resolve through the granted roots). */
-            <GalleryBoard cards={sortedCards} />
+            <GalleryBoard cards={cards} />
           ) : viewMode === "cards" ? (
-            /* The cards stack (one absolutely-positioned card per windowed group — variable heights through the cardLayout offsets). */
-            <div style={{ height: cardLayout.totalHeight, position: "relative" }} role="rowgroup">
+            /* The cards stack (one absolutely-positioned card per windowed group — variable heights through the cardLayout offsets). No grid semantics in cards mode: the viewport is a group, so the stack and its rows carry NO row/rowgroup/aria-selected roles (they emitted row semantics with no grid ancestor and no keyboard-selection path). */
+            <div style={{ height: cardLayout.totalHeight, position: "relative" }}>
               {visibleCards.map(({ card, top }) => {
                 // The group facts.
                 const group = card.group;
@@ -926,7 +955,7 @@ export function ResultsView() {
                     <ContextMenuTrigger asChild>
                       <div className={"absolute rounded border bg-[var(--surface)] shadow-sm" + (anyKeeper ? " border-[color-mix(in_srgb,var(--warning)_45%,var(--border))]" : "")} style={{ top, height: card.height, left: CARD_SIDE_INSET, right: CARD_SIDE_INSET }}>
                         {/* The card header (click toggles the member list; the count names the VISIBLE members under the filter). */}
-                        <div className="flex cursor-pointer items-center gap-2 border-b bg-[var(--surface-hover)] px-2.5 text-xs" style={{ height: CARD_HEADER_HEIGHT }} role="row" onClick={() => ide.ToggleGroup(group.GroupIdx)} title={`Group ${group.GroupIdx} · ${group.Members.length} members · ${FormatBytes(group.Wasted)} reclaimable · each ${FormatBytes(group.Size)} — click to ${card.expanded ? "collapse" : "expand"}`}>
+                        <div className="flex cursor-pointer items-center gap-2 border-b bg-[var(--surface-hover)] px-2.5 text-xs" style={{ height: CARD_HEADER_HEIGHT }} onClick={() => ide.ToggleGroup(group.GroupIdx)} title={`Group ${group.GroupIdx} · ${group.Members.length} members · ${FormatBytes(group.Wasted)} reclaimable · each ${FormatBytes(group.Size)} — click to ${card.expanded ? "collapse" : "expand"}`}>
                           <button type="button" onClick={(event) => { event.stopPropagation(); ide.ToggleGroup(group.GroupIdx); }} aria-label={`${card.expanded ? "Collapse" : "Expand"} group ${group.GroupIdx}`} aria-expanded={card.expanded} className="w-4 text-[var(--text-muted)]">
                             {card.expanded ? "▾" : "▸"}
                           </button>
@@ -952,7 +981,7 @@ export function ResultsView() {
                             const keeper = ide.keepers.has(idx);
                             const pinned = ide.pinned.has(idx);
                             return (
-                              <div key={idx} className={`flex items-center gap-2 px-2.5 text-xs ${selected ? "row-selected" : keeper ? "row-keeper" : pinned ? "row-pinned" : "hover:bg-[var(--surface-hover)]"}`} style={{ height: CARD_MEMBER_HEIGHT }} role="row" aria-selected={selected} onClick={() => { if (!keeper) { ide.ToggleMember(idx); } }} onDoubleClick={() => onRowDoubleClick({ kind: "file", idx })} title={file.Path}>
+                              <div key={idx} role="button" tabIndex={0} className={`flex items-center gap-2 rounded-xs px-2.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-[var(--primary)] ${selected ? "row-selected" : keeper ? "row-keeper" : pinned ? "row-pinned" : "hover:bg-[var(--surface-hover)]"}`} style={{ height: CARD_MEMBER_HEIGHT }} onClick={() => { if (!keeper) { ide.ToggleMember(idx); } }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!keeper) { ide.ToggleMember(idx); } } }} onDoubleClick={() => onRowDoubleClick({ kind: "file", idx })} title={file.Path} aria-label={`${selected ? "Unselect" : "Select"} ${file.Name} (a keeper — use the tick cell to change the keeper instead)`} aria-pressed={selected}>
                                 <KeeperCell idx={idx} name={file.Name} size="sm" />
                                 <button type="button" onClick={(event) => { event.stopPropagation(); ide.PinMember(idx); }} aria-pressed={pinned} aria-label={`${pinned ? "Unpin" : "Pin"} ${file.Name}`} title="Pin this member — its card floats to the top of the stack while you compare" className={`w-4 shrink-0 ${pinned ? "text-[var(--primary)]" : "text-[var(--text-muted)] opacity-40 hover:opacity-100"}`}>
                                   {pinned ? <Pin className="size-3" /> : <PinOff className="size-3" />}
@@ -1029,7 +1058,7 @@ export function ResultsView() {
               return (
                 <ContextMenu key={`g${group.GroupIdx}`}>
                   <ContextMenuTrigger asChild>
-                    <div className={"absolute grid w-full cursor-pointer items-center gap-2 border-b bg-[color-mix(in_srgb,var(--primary)_7%,var(--surface))] px-3 text-sm font-medium shadow-[inset_2px_0_0_var(--primary)] hover:bg-[color-mix(in_srgb,var(--primary)_12%,var(--surface))]" + (visibleRowPosition === focusRow ? " outline-2 outline-[var(--primary)] -outline-offset-2" : "")} style={{ top, height: rowHeight, gridTemplateColumns: COLUMN_TEMPLATE }} role="row" title={"Group " + group.GroupIdx + " · " + group.Members.length + " members · " + FormatBytes(group.Wasted) + " reclaimable · each " + FormatBytes(group.Size) + (group.Hash ? " · SHA-256 " + group.Hash.slice(0, 12) + "…" : "") + " — click to expand or collapse"} onClick={(event) => { if ((event as unknown as { detail?: number }).detail === 0 || event.button !== 0) { return; } setFocusRow(visibleRowPosition); ide.ToggleGroup(group.GroupIdx); }}>
+                    <div className={"absolute grid w-full cursor-pointer items-center gap-2 border-b bg-[color-mix(in_srgb,var(--primary)_7%,var(--surface))] px-3 text-sm font-medium shadow-[inset_2px_0_0_var(--primary)] hover:bg-[color-mix(in_srgb,var(--primary)_12%,var(--surface))]" + (visibleRowPosition === focusRow ? " outline-2 outline-[var(--primary)] -outline-offset-2" : "")} style={{ top, height: rowHeight, gridTemplateColumns: COLUMN_TEMPLATE }} title={"Group " + group.GroupIdx + " · " + group.Members.length + " members · " + FormatBytes(group.Wasted) + " reclaimable · each " + FormatBytes(group.Size) + (group.Hash ? " · SHA-256 " + group.Hash.slice(0, 12) + "…" : "") + " — click to expand or collapse"} onClick={(event) => { if ((event as unknown as { detail?: number }).detail === 0 || event.button !== 0) { return; } setFocusRow(visibleRowPosition); ide.ToggleGroup(group.GroupIdx); }}>
                       <button type="button" onClick={(event) => { event.stopPropagation(); ide.ToggleGroup(group.GroupIdx); }} aria-label={`${expanded ? "Collapse" : "Expand"} group ${group.GroupIdx}`} className="w-[22px] text-[var(--text-muted)]">
                         {expanded ? "▾" : "▸"}
                       </button>
@@ -1055,7 +1084,8 @@ export function ResultsView() {
                     <ContextMenuItem onSelect={() => ide.ToggleGroup(group.GroupIdx)}>
                       <CornerDownRight className="size-4" /> {expanded ? "Collapse" : "Expand"} the group
                     </ContextMenuItem>
-                    <ContextMenuItem onSelect={() => group.Members.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } })} title="Every member except hand-marked keepers — the keeper protection every bulk select carries">
+                    {/* The select-every-member universe is the FILTER-VISIBLE set (the same members the table and the cards render — the full group.Members list once silently selected rows the were filtered out of view, and Move/Trash/Delete then acted on invisible rows). */}
+                    <ContextMenuItem onSelect={() => group.Members.forEach((idx) => { if (PassesFilter(ide.files[idx], effectiveFilter) && !ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } })} title="Every filter-visible member except hand-marked keepers — the keeper protection every bulk select carries">
                       <ListChecks className="size-4" /> Select every member
                     </ContextMenuItem>
                     <ContextMenuItem onSelect={() => group.Members.forEach((idx) => ide.MarkKeeper(idx))} title="Every member flips once — the group ends with mixed marks only if it started mixed.">
@@ -1144,7 +1174,7 @@ export function ResultsView() {
             return (
               <ContextMenu key={`f${row.idx}`}>
                 <ContextMenuTrigger asChild>
-                  <div className={`absolute grid w-full items-center gap-2 border-b px-3 text-sm ${selected ? "row-selected" : keeper ? "row-keeper" : pinned ? "row-pinned" : "row-member bg-[var(--bg)] hover:bg-[var(--surface-hover)]"}`} style={{ top, height: rowHeight, gridTemplateColumns: COLUMN_TEMPLATE, boxShadow: visibleRowPosition === focusRow ? "inset 0 0 0 2px var(--primary)" : undefined }} role="row" aria-selected={selected} onClick={(event) => { setFocusRow(visibleRowPosition); onRowClick(event); }} onDoubleClick={() => onRowDoubleClick(row)}>
+                  <div className={`absolute grid w-full items-center gap-2 border-b px-3 text-sm ${selected ? "row-selected" : keeper ? "row-keeper" : pinned ? "row-pinned" : "row-member bg-[var(--bg)] hover:bg-[var(--surface-hover)]"}`} style={{ top, height: rowHeight, gridTemplateColumns: COLUMN_TEMPLATE, boxShadow: visibleRowPosition === focusRow ? "inset 0 0 0 2px var(--primary)" : undefined }} onClick={(event) => { setFocusRow(visibleRowPosition); onRowClick(event); }} onDoubleClick={() => onRowDoubleClick(row)}>
                     {/* The keeper/selection indicator (the tick/cross cell — MarkKeeper finally has a surface). */}
                     <KeeperCell idx={row.idx} name={file.Name} />
                     {/* The pin toggle (the pinned row floats to the top while comparing its group). */}
@@ -1170,7 +1200,8 @@ export function ResultsView() {
                 <ContextMenuContent>
                   <ContextMenuLabel className="max-w-64 truncate font-mono normal-case" title={file.Path}>{file.Name}</ContextMenuLabel>
                   <ContextMenuSeparator />
-                  <ContextMenuCheckboxItem checked={selected} onSelect={() => ide.ToggleMember(row.idx)}>
+                  {/* The keeper guard (a tick-marked row silently refused the toggle while the item read enabled — the gallery's twin item carries the same disabled + explanation). */}
+                  <ContextMenuCheckboxItem checked={selected} disabled={keeper} title={keeper ? "This row is a hand-marked keeper — clear the tick first" : undefined} onSelect={() => ide.ToggleMember(row.idx)}>
                     <CheckSquare className="size-4" /> {selected ? "Deselect" : "Select"} this file
                   </ContextMenuCheckboxItem>
                   <ContextMenuCheckboxItem checked={keeper} onSelect={() => ide.MarkKeeper(row.idx)}>
@@ -1250,14 +1281,14 @@ export function ResultsView() {
             <RotateCcw className="size-4" /> Reset the whole filter
           </ContextMenuItem>
           <ContextMenuSeparator />
-          <ContextMenuItem onSelect={() => ide.CopyToClipboard(sortedRows.filter((row) => row.kind === "file").map((row) => ide.files[(row as { kind: "file"; idx: number }).idx]?.Path).filter(Boolean).join("\n"), "path")}>
+          <ContextMenuItem onSelect={() => void ide.CopyToClipboard(sortedRows.filter((row) => row.kind === "file").map((row) => ide.files[(row as { kind: "file"; idx: number }).idx]?.Path).filter(Boolean).join("\n"), "path")}>
             <ClipboardCopy className="size-4" /> Copy every visible path
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
       {/* The group-detail card (the side panel over the targeted group — per-member metadata, the mtime sparkline, the open-folder affordance on Chromium, the diff preview). */}
       {ide.groupDetail !== null && groupBy.has(ide.groupDetail) && (
-        <GroupDetailCard groupIdx={ide.groupDetail} onClose={() => ide.SetGroupDetail(null)} />
+        <GroupDetailCard key={`group-detail-${ide.groupDetail}`} groupIdx={ide.groupDetail} onClose={() => ide.SetGroupDetail(null)} />
  )}
     </div>
  );
@@ -1293,6 +1324,10 @@ function GroupDetailCard({ groupIdx, onClose }: { groupIdx: number; onClose(): v
       // the old capture handler closed the card under the field's own clear-on-Escape).
       const target = event.target as HTMLElement | null;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) {
+        return;
+      }
+      // The top-layer exemption: a NESTED overlay (a toolbar dropdown, an aux dialog floating over the card) owns the Escape first — the capture handler once closed the CARD BEHIND the overlay and swallowed the press, so the visible dialog stayed open while something invisible closed.
+      if (document.querySelector("[data-radix-popper-content-wrapper], [role='menu'][data-state='open'], [data-state='open'][role='dialog']")) {
         return;
       }
       event.stopImmediatePropagation();
@@ -1655,7 +1690,7 @@ function GalleryTile({ idx }: { idx: number }) {
         <ContextMenuItem onSelect={() => void RevealMember(ide, idx)} title="Opens your file manager on the folder holding this file (the desktop build reveals the file directly over its real disk path; the plain browser copies the folder path instead)">
           <FolderOpen className="size-4" /> Open containing folder…
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => void ide.CopyToClipboard(file.Path, "path").then(() => ide.Toast("The path is on the clipboard.", "info", "Path copied"))}>
+        <ContextMenuItem onSelect={() => void ide.CopyToClipboard(file.Path, "path").then((wrote) => { if (wrote) { ide.Toast("The path is on the clipboard.", "info", "Path copied"); } })}>
           <ClipboardCopy className="size-4" /> Copy the full path
         </ContextMenuItem>
       </ContextMenuContent>
@@ -1682,6 +1717,9 @@ function WinsBoard({ cards }: { cards: { group: import("@/lib/dupexam/types").Du
   const [scrollTop, setScrollTop] = React.useState(0);
   const [viewHeight, setViewHeight] = React.useState(600);
   const viewport = React.useRef<HTMLDivElement>(null);
+  // The remount signal (the empty state unmounts the viewport; the flip back re-mounts it — the effect below re-attaches on every flip).
+  const boardEmpty = entries.length === 0;
+  // The resize observation — re-attached whenever the viewport MOUNTS (the empty state unmounts it; the mount-only effect once left the re-mounted viewport with a stale, zero-height window and a half-blank board until the next scroll).
   React.useEffect(() => {
     // The resize observation.
     const element = viewport.current;
@@ -1692,7 +1730,7 @@ function WinsBoard({ cards }: { cards: { group: import("@/lib/dupexam/types").Du
     observer.observe(element);
     setViewHeight(element.clientHeight);
     return () => observer.disconnect();
-  }, []);
+  }, [boardEmpty]);
   const first = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
   const last = Math.min(entries.length, Math.ceil((scrollTop + viewHeight) / rowHeight) + OVERSCAN);
   const visible = entries.slice(first, last);
@@ -1745,7 +1783,7 @@ function WinsBoard({ cards }: { cards: { group: import("@/lib/dupexam/types").Du
                     {keeperCount > 0 && <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--success)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold tabular text-[var(--success)]" title={`${keeperCount} of ${group.Members.length} members are ticked as keepers`}>{keeperCount}✓</span>}
                     {pickedCount > 0 && <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold tabular text-[var(--danger)]" title={`${pickedCount} of ${group.Members.length} members carry the cross (selected for disposal)`}>{pickedCount}✗</span>}
                     {/* The one-click group select (keeper-protected — the parity the cards carry). */}
-                    <button type="button" onClick={(event) => { event.stopPropagation(); group.Members.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } }); }} className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--primary)] hover:text-[var(--primary)]" title="Select every copy of this group except tick-marked keepers">
+                    <button type="button" onClick={(event) => { event.stopPropagation(); entry.visibleMembers.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } }); }} className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--primary)] hover:text-[var(--primary)]" title="Select every copy of this group except tick-marked keepers">
                       Select
                     </button>
                   </div>
@@ -1753,7 +1791,7 @@ function WinsBoard({ cards }: { cards: { group: import("@/lib/dupexam/types").Du
                 <ContextMenuContent>
                   <ContextMenuLabel>Group {group.GroupIdx} · {group.Members.length} copies · {FormatBytes(group.Wasted)} wasted</ContextMenuLabel>
                   <ContextMenuSeparator />
-                  <ContextMenuItem onSelect={() => group.Members.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } })} title="Every member except hand-marked keepers — the keeper protection every bulk select carries">
+                  <ContextMenuItem onSelect={() => entry.visibleMembers.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } })} title="Every member except hand-marked keepers — the keeper protection every bulk select carries">
                     <ListChecks className="size-4" /> Select every member
                   </ContextMenuItem>
                   <ContextMenuItem onSelect={() => ide.SetGroupDetail(group.GroupIdx)}>
@@ -1785,8 +1823,9 @@ function DashboardBoard({ cards }: { cards: { group: import("@/lib/dupexam/types
     let similarGroups = 0;
     const folders = new Map<string, number>();
     const bands: { Label: string; Count: number; Wasted: number }[] = [{ Label: "Under 1 MB", Count: 0, Wasted: 0 }, { Label: "1 MB – 100 MB", Count: 0, Wasted: 0 }, { Label: "100 MB – 1 GB", Count: 0, Wasted: 0 }, { Label: "Over 1 GB", Count: 0, Wasted: 0 }];
-    cards.forEach(({ group }) => {
-      memberCount += group.Members.length;
+    cards.forEach(({ group, visibleMembers }) => {
+      // The FILTER-VISIBLE members drive every aggregate (the full group.Members list once counted hidden rows — the dashboard's numbers never reflected the active filter while the table's did).
+      memberCount += visibleMembers.length;
       wastedTotal += group.Kind === "Similar" ? Math.max(0, Math.round(group.Wasted)) : group.Wasted;
       if (group.Kind === "Exact") {
         exactGroups += 1;
@@ -1794,7 +1833,7 @@ function DashboardBoard({ cards }: { cards: { group: import("@/lib/dupexam/types
         similarGroups += 1;
       }
       // The folder aggregation (the member's parent path; root-level files credit the root name).
-      group.Members.forEach((idx) => {
+      visibleMembers.forEach((idx) => {
         const file = ide.files[idx];
         if (!file) {
           return;

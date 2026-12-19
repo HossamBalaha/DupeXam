@@ -4,7 +4,9 @@ import { Scanner } from "@/lib/dupexam/scanner";
 import { HashPipeline, SimilarAnalyzer, StageContext, IsImageRecord, WorkerCountFor, QuickStreamScheduler } from "@/lib/dupexam/pipeline";
 import { SetLiveScanStats, ApplyLiveScanStats, EmptyLiveStats, GetLiveScanStats } from "@/lib/dupexam/scan-stats";
 import { HasWebGpu, AcquireGpuWorker } from "@/lib/dupexam/hash-worker";
+import { FindHashAlgo } from "@/lib/dupexam/hash-algos";
 import { GetDesktopBridge } from "@/lib/dupexam/fs-compat";
+import { IsOrganizerAnalyzing } from "@/lib/dupexam/organizer-analyzing";
 import { Selector, STRATEGIES } from "@/lib/dupexam/selector";
 import { GetRecord, PutRecord, DeleteRecord } from "@/lib/dupexam/storage";
 import { LoadDigestCacheBaseline, SeedFileCacheFromEntries, CreateDigestCapture, type DigestCapture, type DigestCacheEntry, type DigestSeedStats } from "@/lib/dupexam/digest-cache";
@@ -329,6 +331,15 @@ export async function LoadCheckpoint(): Promise<ScanCheckpoint | null> {
   }
 }
 
+/** The checkpoint's grant accessibility: every root the checkpoint was saved over must be reachable NOW — either currently granted in this session, or restorable from a saved session snapshot (an input root's one-click restore). A checkpoint whose roots exist under NEITHER path can never resume (its files' bytes are unreachable), so the offer never surfaces for it — detected internally, no "grant these roots first" dead end. */
+export function CheckpointRootsAccessible(rootNames: string[], roots: { Name: string }[], sessionRootNames: string[]): boolean {
+  // The currently-granted names (case-insensitive — the same PHOTOS/Photos contract the recovery flow carries).
+  const grantedLower = new Set(roots.map((root) => root.Name.toLowerCase()));
+  // The saved-session snapshots (the input roots the restore chips bring back with one click).
+  const sessionLower = new Set(sessionRootNames.map((name) => name.toLowerCase()));
+  return rootNames.every((name) => grantedLower.has(name.toLowerCase()) || sessionLower.has(name.toLowerCase()));
+}
+
 /** The scan orchestrator factory — one RunScan closure over the live state, the shared refs and the writer. */
 export function CreateScanRunner(deps: ScanRunnerDeps) {
   // The one-shot criteria handoff (ApplyPreset → the next RunScan in the same tick).
@@ -361,6 +372,11 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
     if (IsScanning(state.scan)) {
       return;
     }
+    // The organizer-analysis interlock (the MIRROR of the organizer's own scan guard): an organizer analysis enumerating or fingerprinting over the SAME grants would race the scan's walk and its full-digest reads (two File-handle read storms over one tree — the mid-scan "Full SHA-256 stopped counting" report: the organizer's burst of head-sample reads starved the scan's in-flight full-digest lanes' IO, the lanes' liveness pings kept the pool alive, and the stage's done counter froze at the starved reads with nothing to resume it but a cancel). The scan waits its turn instead.
+    if (IsOrganizerAnalyzing()) {
+      deps.Toast("The Smart Organizer's analysis is still running over the roots — wait for it to settle or cancel it first (the scan's walk and the analysis's reads would race the same tree).", "warning", "Analysis in progress");
+      return;
+    }
     // The real-scan precondition: at least one granted root.
     if (state.roots.length === 0) {
       deps.Toast("Add at least one folder root before scanning.", "warning", "No roots");
@@ -382,6 +398,9 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
     // The reset.
     deps.scanAbort.current = false;
     deps.scanPaused.current = false;
+    // The PRE-scan selection snapshot (the reset note at completion names what cleared — the sizes must be captured BEFORE the reset write below, or they read as zero forever).
+    const priorSelection = deps.ReadState().selected.size;
+    const priorKeepers = deps.ReadState().keepers.size;
     // The clamped score floor rides the state (the slider re-filters similar groups without a rescan).
     deps.WriteState((prev) => ({ ...prev, files: [], groups: [], selected: new Set(), keepers: new Set(), expanded: new Set(), pinned: new Set(), undoStack: [], groupDetail: null, suggestedStrategy: null, scoreFloor: 0, scan: { Phase: "enumerate", Paused: false, Cancelled: false, FilesSeen: 0, BytesSeen: 0, Rate: 0, StartedAt: Date.now(), Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: Date.now() }, progress: { Label: "Enumerating files", Ratio: 0, Detail: "" }, tab: "scan", scanLocked: true, lastScanCriteria: criteria, filterOnlyDiff: false, checkpoint: null }));
     // The async orchestration (IIFE — setState closures read the live arrays).
@@ -466,6 +485,8 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
       }
       // The GPU handshake publisher (the footer chip names the card the moment the accelerator engages; a REFUSED probe publishes the reason with GpuActive=false — the scan card's Accelerator row then names why the CPU lanes carry the scan instead of silently dropping the row).
       ctx.Pool.OnGpuStatus = (label, engaged) => SetLiveScanStats({ GpuLabel: label, GpuActive: engaged, GpuProbe: false });
+      // A crashed GPU lane respawns and re-probes — the probing row's counter re-bases so "Ns of 12s" always measures THIS boot's own budget (a cumulative counter read "23s of 12s": two consecutive boots displayed as one budget overrun).
+      ctx.Pool.OnGpuProbeRestart = () => SetLiveScanStats({ GpuProbe: true, GpuProbeStartedAt: Date.now() });
       // The performance settings slice (hoisted — the digest-capture plumbing and the scheduler both read it before the try body opens).
       const perf = state.settings.performance;
       // The persistent-digest dictionary (the cross-session cache): the baseline load starts BEFORE the enumeration walk so the one IndexedDB getAll hides under the tree walk; the seed + the capture attach right before the first hashing stage, and the finally clause flushes. In the OVERLAP mode the baseline resolves per batch instead (the first streamed digest still persists — the capture attaches before the first dispatch, not after the walk).
@@ -499,9 +520,12 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         void (async () => {
           await ensureBaseline();
           if (overlap.Baseline && overlap.Baseline.size > 0) {
-            // The per-batch seed (the records that landed in this batch — the memo stamp only, the statistics accumulate).
+            // The per-batch seed (the records that landed in this batch — the memo stamp only, the statistics accumulate). The seed runs with the persistent sink DETACHED: a cache-served digest must never re-persist (the sink re-attaches right after — the seeded entry keeps its original WrittenAt and ages out of the eviction honestly).
             const batch = files.slice(start, start + count);
+            const seedSink = ctx.Cache.PersistentSink;
+            ctx.Cache.PersistentSink = null;
             const stats = SeedFileCacheFromEntries(ctx.Cache, batch, roots, overlap.Baseline, perf.quickHashAlgo);
+            ctx.Cache.PersistentSink = seedSink;
             streamedSeedStats.Files += stats.Files;
             streamedSeedStats.Quick += stats.Quick;
             streamedSeedStats.Fast += stats.Fast;
@@ -619,8 +643,8 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         const instantGroups = [...pregroupByPath.values()].filter((list) => list.length > 1).length;
         // The prefilter detail now splits onto its own lines (the scan card renders the detail with wrapping — a long "N candidates · N groups · N pre-matches" line used to truncate behind an ellipsis; each fact gets a full readable line).
         const prefilterDetail = `${candidates.length.toLocaleString()} size candidates in ${collisionBuckets.length.toLocaleString()} groups\n${instantGroups.toLocaleString()} same-name-same-folder pre-matches`;
-        deps.WriteState((prev) => ({ ...prev, files: [...files], scan: { ...prev.scan, Phase: "quick", Candidates: candidates.length, PreMatches: instantGroups, StageStartedAt: Date.now() }, progress: { Label: "Quick checksums", Ratio: 0.05, Detail: prefilterDetail } }));
-        SetLiveScanStats({ Phase: "quick", Candidates: candidates.length, PreMatches: instantGroups, QuickTotal: candidates.length, StageStartedAt: Date.now(), ProgressLabel: "Quick checksums", ProgressRatio: 0.05, ProgressDetail: prefilterDetail });
+        deps.WriteState((prev) => ({ ...prev, files: [...files], scan: { ...prev.scan, Phase: "quick", Candidates: candidates.length, PreMatches: instantGroups, StageStartedAt: Date.now() }, progress: { Label: `Quick checksums (${FindHashAlgo(perf.quickHashAlgo)?.Label ?? "SHA-256"})`, Ratio: 0.05, Detail: prefilterDetail } }));
+        SetLiveScanStats({ Phase: "quick", Candidates: candidates.length, PreMatches: instantGroups, QuickTotal: candidates.length, StageStartedAt: Date.now(), ProgressLabel: `Quick checksums (${FindHashAlgo(perf.quickHashAlgo)?.Label ?? "SHA-256"})`, ProgressRatio: 0.05, ProgressDetail: prefilterDetail });
         // The persistent-digest seed (the dictionary the last scan left): every record whose path still validates gets its cached digests stamped into the memo, and the stages skip the read+hash; the capture attaches AFTER the seed so a served digest never re-persists. The OVERLAP mode already seeded per batch — the full-tree sweep stays OFF there so the statistics never double count.
         const digestBaseline = await digestBaselinePromise;
         if (digestBaseline && !overlap.Scheduler) {
@@ -647,7 +671,8 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         const quickStageStart = Date.now();
         ctx.ThroughputProbe = () => quickDoneCount / Math.max(0.001, (Date.now() - quickStageStart) / 1000);
         markStage("Quick hash");
-        await HashPipeline.StageQuick(files, candidates, roots, ctx, (done, total, bytesDone = 0) => quickTick(() => {
+        // The settle (the failure count rides it — the completion contract reads the honest failure figure).
+        const quickSettle = await HashPipeline.StageQuick(files, candidates, roots, ctx, (done, total, bytesDone = 0) => quickTick(() => {
           const delta = bytesDone - quickStageBytes;
           quickStageBytes = bytesDone;
           quickDoneCount = done;
@@ -656,6 +681,10 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         quickTick.flush();
         ctx.ThroughputProbe = null;
         closeStage("Quick hash", candidates.length);
+        // The quick-stage failure latch (a failed quick digest means the file can NEVER group — the completion contract names the count instead of reporting a calm "no duplicates found").
+        const quickFailures = quickSettle.Failed;
+        // The fast-tier failure latch (0 when the tier never ran — the optional stage's own failures fold into the same completion contract).
+        let fastFailures = 0;
         if (deps.scanAbort.current) {
           deps.WriteState((prev) => ({ ...prev, scan: { ...prev.scan, Phase: "cancelled" }, progress: null, scanLocked: false }));
           SetLiveScanStats({ Phase: "cancelled", Paused: false, ProgressLabel: "", ProgressRatio: 0, ProgressDetail: "" });
@@ -697,7 +726,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           const fastStageStart = Date.now();
           ctx.ThroughputProbe = () => fastDoneCount / Math.max(0.001, (Date.now() - fastStageStart) / 1000);
           markStage("Fast digest");
-          await HashPipeline.StageFast(files, fullCandidates, roots, ctx, (done, total, bytesDone = 0) => fastTick(() => {
+          const fastSettle = await HashPipeline.StageFast(files, fullCandidates, roots, ctx, (done, total, bytesDone = 0) => fastTick(() => {
             const delta = bytesDone - fastStageBytes;
             fastStageBytes = bytesDone;
             fastDoneCount = done;
@@ -706,6 +735,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           fastTick.flush();
           ctx.ThroughputProbe = null;
           closeStage("Fast digest", fullCandidates.length);
+          fastFailures = fastSettle.Failed;
           if (deps.scanAbort.current) {
             deps.WriteState((prev) => ({ ...prev, scan: { ...prev.scan, Phase: "cancelled" }, progress: null, scanLocked: false }));
           SetLiveScanStats({ Phase: "cancelled", Paused: false, ProgressLabel: "", ProgressRatio: 0, ProgressDetail: "" });
@@ -726,8 +756,8 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           fullCandidates = [...fastBuckets.values()].filter((list) => list.length > 1).flat();
         }
         // Stage 4: full SHA-256 (the confirming digest — the recovery manifest's integrity contract).
-        deps.WriteState((prev) => ({ ...prev, scan: { ...prev.scan, Phase: "full", FullTotal: fullCandidates.length, StageStartedAt: Date.now() }, progress: { Label: "Full hashes", Ratio: 0.3, Detail: `${fullCandidates.length.toLocaleString()} files to hash fully` } }));
-        SetLiveScanStats({ Phase: "full", FullTotal: fullCandidates.length, StageStartedAt: Date.now(), ProgressLabel: "Full hashes", ProgressRatio: 0.3, ProgressDetail: `${fullCandidates.length.toLocaleString()} files to hash fully` });
+        deps.WriteState((prev) => ({ ...prev, scan: { ...prev.scan, Phase: "full", FullTotal: fullCandidates.length, StageStartedAt: Date.now() }, progress: { Label: "Full SHA-256 (the confirming tier)", Ratio: 0.3, Detail: `${fullCandidates.length.toLocaleString()} files to hash fully` } }));
+        SetLiveScanStats({ Phase: "full", FullTotal: fullCandidates.length, StageStartedAt: Date.now(), ProgressLabel: "Full SHA-256 (the confirming tier)", ProgressRatio: 0.3, ProgressDetail: `${fullCandidates.length.toLocaleString()} files to hash fully` });
         const fullTick = MakeThrottle(100);
         // The stage's byte cursor (the same delta contract the quick stage carries).
         let fullStageBytes = 0;
@@ -736,7 +766,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         const fullStageStart = Date.now();
         ctx.ThroughputProbe = () => fullDoneCount / Math.max(0.001, (Date.now() - fullStageStart) / 1000);
         markStage("Full hash");
-        await HashPipeline.StageFull(files, fullCandidates, roots, ctx, perf.largeFileNativeLimit, (done, total, bytesDone = 0) => fullTick(() => {
+        const fullSettle = await HashPipeline.StageFull(files, fullCandidates, roots, ctx, perf.largeFileNativeLimit, (done, total, bytesDone = 0) => fullTick(() => {
           const delta = bytesDone - fullStageBytes;
           fullStageBytes = bytesDone;
           fullDoneCount = done;
@@ -745,6 +775,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         fullTick.flush();
         ctx.ThroughputProbe = null;
         closeStage("Full hash", fullCandidates.length);
+        const fullFailures = fullSettle.Failed;
         if (deps.scanAbort.current) {
           deps.WriteState((prev) => ({ ...prev, scan: { ...prev.scan, Phase: "cancelled" }, progress: null, scanLocked: false }));
           SetLiveScanStats({ Phase: "cancelled", Paused: false, ProgressLabel: "", ProgressRatio: 0, ProgressDetail: "" });
@@ -847,28 +878,42 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           deps.WriteState((prev) => ({ ...prev, scan: { ...prev.scan, GroupsFound: allGroups.length, DuplicateFiles: allGroups.reduce((acc, group) => acc + group.Members.length, 0), WastedLive: allGroups.reduce((acc, group) => acc + (group.Kind === "Exact" ? group.Wasted : 0), 0) } }));
           SetLiveScanStats({ GroupsFound: allGroups.length, DuplicateFiles: allGroups.reduce((acc, group) => acc + group.Members.length, 0), WastedLive: allGroups.reduce((acc, group) => acc + (group.Kind === "Exact" ? group.Wasted : 0), 0) });
         }
-        // The completion state (the Interface setting gates the tab jump — a user reading the Scan tab stays put).
+        // The completion state (the Interface setting gates the tab jump — a user reading the Scan tab stays put). The results adopt the CURRENT tree epoch — a later restore/disposition/organization bumps the epoch and the results table wakes its staleness banner.
         deps.WriteState((prev) => ({
  ...prev,
           files: [...files],
           groups: allGroups,
-          scan: { ...prev.scan, Phase: "done", FilesSeen: files.length, BytesSeen: files.reduce((acc, f) => acc + f.Size, 0), Rate: files.length / Math.max(0.001, (Date.now() - startedAt - pausedMs) / 1000) },
+          // StageStartedAt carries the COMPLETION stamp now (the duration card's settled branch reads it as the end time — it used to hold the LAST STAGE's start, so a scan with a 5-minute similar pass reported a duration 5 minutes short).
+          scan: { ...prev.scan, Phase: "done", FilesSeen: files.length, BytesSeen: files.reduce((acc, f) => acc + f.Size, 0), Rate: files.length / Math.max(0.001, (Date.now() - startedAt - pausedMs) / 1000), StageStartedAt: Date.now() },
           progress: null,
           expanded: allGroups.length > 0 ? new Set([allGroups[0].GroupIdx]) : new Set(),
           tab: deps.ReadState().settings.ui.jumpToResults ? "results" : prev.tab,
           scanLocked: false,
+          resultsVersion: prev.treeVersion,
         }));
         // The live store's completion snapshot (the chips keep the final figures after the last tick).
-        SetLiveScanStats({ Phase: "done", Paused: false, FilesSeen: files.length, BytesSeen: files.reduce((acc, f) => acc + f.Size, 0), Rate: files.length / Math.max(0.001, (Date.now() - startedAt - pausedMs) / 1000), ProgressLabel: "", ProgressRatio: 1, ProgressDetail: "", Governor: false, GpuJobsServed: ctx.Pool.GpuJobsServed });
+        SetLiveScanStats({ Phase: "done", Paused: false, FilesSeen: files.length, BytesSeen: files.reduce((acc, f) => acc + f.Size, 0), Rate: files.length / Math.max(0.001, (Date.now() - startedAt - pausedMs) / 1000), StageStartedAt: Date.now(), ProgressLabel: "", ProgressRatio: 1, ProgressDetail: "", Governor: false, GpuJobsServed: ctx.Pool.GpuJobsServed });
         // The completion toast.
         const wasted = allGroups.reduce((acc, group) => acc + group.Wasted, 0);
+        // The fresh-results reset note: a completed scan REPLACES the results, so the previous selection and the ticked keepers clear (their indices pointed into the old table). The note names it — a user whose 33 ticked keepers vanished used to read "0 members selected" as a bug.
+        const hadSelection = priorSelection > 0 || priorKeepers > 0;
+        const resetNote = hadSelection ? ` · the previous selection (${priorSelection.toLocaleString()} members) and keeper ticks (${priorKeepers.toLocaleString()}) cleared — the fresh results replaced the old table` : "";
         // The digest-cache close-out (the digests this scan never computed because the dictionary served them).
         const cacheHits = deps.ReadState().scan.CacheHits;
         const cacheNote = cacheHits > 0 ? ` · ${cacheHits.toLocaleString()} digests served from the cache` : "";
-        if (allGroups.length === 0) {
-          deps.Toast(`The scan finished: no duplicates found among ${files.length.toLocaleString()} files${cacheNote}.`, "info", "Scan finished");
+        // The honest-failure suffix (files whose digest could not be computed — a GPU lane that died mid-scan, a vanished or unreadable file: they can NEVER group, so the completion must name them instead of reading as a clean empty result).
+        const failedDigests = quickFailures + fastFailures + fullFailures;
+        if (failedDigests > 0) {
+          const failedNote = `${failedDigests.toLocaleString()} file${failedDigests === 1 ? "" : "s"} could not be read or hashed and stayed ungrouped — see the operations log`;
+          if (allGroups.length === 0) {
+            deps.Toast(`No duplicate groups could be confirmed — ${failedNote}. The tree is INCOMPLETE, not empty: fix the failing reads (or retry after clearing the digest cache) and scan again.`, "warning", "Scan finished with failures");
+          } else {
+            deps.Toast(`Scan complete: ${allGroups.length.toLocaleString()} duplicate groups, ${FormatBytes(wasted)} reclaimable — ${failedNote}.${cacheNote}${resetNote}`, "success", "Scan finished");
+          }
+        } else if (allGroups.length === 0) {
+          deps.Toast(`The scan finished: no duplicates found among ${files.length.toLocaleString()} files${cacheNote}.${resetNote}`, "info", "Scan finished");
         } else {
-          deps.Toast(`Scan complete: ${allGroups.length.toLocaleString()} duplicate groups, ${FormatBytes(wasted)} reclaimable${cacheNote}.`, "success", "Scan finished", { Label: "View results", Run: () => deps.WriteState((prev) => (prev.tab === "results" ? prev : { ...prev, tab: "results" })) });
+          deps.Toast(`Scan complete: ${allGroups.length.toLocaleString()} duplicate groups, ${FormatBytes(wasted)} reclaimable${resetNote}${cacheNote}.`, "success", "Scan finished", { Label: "View results", Run: () => deps.WriteState((prev) => (prev.tab === "results" ? prev : { ...prev, tab: "results" })) });
         }
         Logger.Info("Scan complete", `${allGroups.length} groups, ${FormatBytes(wasted)} wasted`);
         // The strategy suggestion (the newest-mtime spread picks the statistically strongest default — offered once, declined forever-for-this-scan).

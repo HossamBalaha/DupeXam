@@ -161,12 +161,14 @@ export function CreateDigestCapture(baseline: Map<string, DigestCacheEntry>, roo
       // The merge basis: this batch's own entry first, then the baseline sibling (the other kinds this path earned before — only when the identity still matches).
       const key = BuildDigestKey(record);
       const previous = pending.get(key) ?? baseline.get(key) ?? null;
-      const sameFile = previous !== null && previous.Size === record.Size && previous.Mtime === record.Mtime;
+      // The root-path hardening on the merge basis (a same path + size + mtime twin under a DIFFERENT granted root must never adopt this entry's digests; a legacy null path stays permissive).
+      const rootPathNow = RootPathOf(roots, record);
+      const sameFile = previous !== null && previous.Size === record.Size && previous.Mtime === record.Mtime && (previous.RootPath === null || rootPathNow === null || previous.RootPath === rootPathNow);
       const entry: DigestCacheEntry = {
         Key: key,
         Size: record.Size,
         Mtime: record.Mtime,
-        RootPath: RootPathOf(roots, record),
+        RootPath: rootPathNow,
         Quick: kind === "Quick" ? digest : sameFile ? previous!.Quick : null,
         QuickAlgo: kind === "Quick" ? quickAlgo : sameFile ? previous!.QuickAlgo : "",
         Fast: kind === "Fast" ? digest : sameFile ? previous!.Fast : null,

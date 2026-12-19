@@ -56,7 +56,7 @@ jobs:
         run: echo "version=$(bun -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      # No icon-regeneration step here (the Praxam-proven desktop pipeline): the favicon
+      # No icon-regeneration step here (the proven desktop pipeline): the favicon
       # suite is COMMITTED under public/ — pixel-identical to a fresh scripts/gen-favicons.py
       # run — and the electron-builder step reads public/android-chrome-512x512.png (the
       # ≥256px source the packager embeds into the exe, the installer, the bundle and the
@@ -198,7 +198,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Loop up to ten times to wait for the release (the Praxam-proven poll:
+          # Loop up to ten times to wait for the release (the proven poll:
           # `gh release view` sees the tag's DRAFT release for a write token —
           # attaching into a draft, never auto-publishing).
           for pollIndex in $(seq 1 10); do

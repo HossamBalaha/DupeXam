@@ -3,6 +3,9 @@ import localFont from "next/font/local";
 import packageJson from "../../package.json";
 import "./globals.css";
 
+/** The site-measurement gate — only the Pages build sets the flag; the desktop workbench never loads the tag. */
+const SITE_MEASUREMENT = process.env.NEXT_PUBLIC_SITE_MEASUREMENT === "1";
+
 /** The code font, bundled at build time: JetBrains Mono ships as self-hosted woff2 files under src/fonts. */
 const jetbrainsMono = localFont({
   src: [
@@ -24,20 +27,20 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
   metadataBase: new URL("https://hossambalaha.github.io/DupeXam/"),
   alternates: { canonical: "./" },
-  openGraph: { title: "DupeXam", description: "The local-first duplicate file workbench — scan, verify, select, act.", type: "website", siteName: "DupeXam", url: "./", images: [{ url: "./og-image.png", width: 1200, height: 630, alt: "DupeXam — the local-first duplicate file workbench" }] },
-  twitter: { card: "summary_large_image", title: "DupeXam", description: "The local-first duplicate file workbench.", images: ["./og-image.png"] },
+  openGraph: { title: "DupeXam", description: "The local-first duplicate file workbench — scan, verify, select, act.", type: "website", siteName: "DupeXam", url: "./", images: [{ url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/og-image.png`, width: 1200, height: 630, alt: "DupeXam — the local-first duplicate file workbench" }] },
+  twitter: { card: "summary_large_image", title: "DupeXam", description: "The local-first duplicate file workbench.", images: [`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/og-image.png`] },
   // The icon + manifest suite (metadata-managed so the Pages basePath resolves every link; the raw root-absolute <link> tags 404'd under /DupeXam/).
-  manifest: "./site.webmanifest",
+  manifest: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/site.webmanifest`,
   icons: {
     icon: [
-      { url: "./favicon.ico", sizes: "any" },
-      { url: "./logo.svg", type: "image/svg+xml" },
-      { url: "./favicon-96x96.png", type: "image/png", sizes: "96x96" },
-      { url: "./favicon-32x32.png", type: "image/png", sizes: "32x32" },
-      { url: "./favicon-16x16.png", type: "image/png", sizes: "16x16" },
+      { url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/favicon.ico`, sizes: "any" },
+      { url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/logo.svg`, type: "image/svg+xml" },
+      { url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/favicon-96x96.png`, type: "image/png", sizes: "96x96" },
+      { url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/favicon-32x32.png`, type: "image/png", sizes: "32x32" },
+      { url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/favicon-16x16.png`, type: "image/png", sizes: "16x16" },
     ],
-    apple: [{ url: "./apple-touch-icon.png", sizes: "180x180" }],
-    other: [{ rel: "mask-icon", url: "./logo.svg", color: "#0f7b6c" }],
+    apple: [{ url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/apple-touch-icon.png`, sizes: "180x180" }],
+    other: [{ rel: "mask-icon", url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/logo.svg`, color: "#0f7b6c" }],
   },
 };
 
@@ -75,11 +78,22 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        {/* The Google tag (GTM-K56HXBJ6 — the SITE's measurement container, the exact Google-tag pair: the async library first, then the dataLayer bootstrap; the CSP below allows its origins). Build-time gated: only the Pages site build sets NEXT_PUBLIC_SITE_MEASUREMENT, so the desktop workbench (and any self-hosted build) loads zero third-party scripts by construction. */}
+        {SITE_MEASUREMENT && (
+          <>
+            <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-K56HXBJ6" />
+            <script
+              dangerouslySetInnerHTML={{
+                __html: "window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());",
+              }}
+            />
+          </>
+        )}
         {/* The Windows tile pair (the legacy IE/Edge metas the Metadata API cannot express; the icon + manifest suite rides the metadata.icons — the config link points at public/browserconfig.xml so the mstile icon actually loads). */}
         <meta name="msapplication-TileColor" content="#0f7b6c" />
-        <meta name="msapplication-config" content="./browserconfig.xml" />
-        {/* The document-level hardening (the static export carries these even where HTTP headers are stripped). frame-ancestors is header-only by spec — the framing guard stays in next.config's X-Frame-Options. The connect-src carries the GitHub release origins the download hub's artifact verification fetches (a CSP without them killed every Verify click). */}
-        <meta httpEquiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: https://github.com https://objects.githubusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+        <meta name="msapplication-config" content={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/browserconfig.xml`} />
+        {/* The document-level hardening (the static export carries these even where HTTP headers are stripped). frame-ancestors is header-only by spec — the framing guard stays in next.config's X-Frame-Options. The connect-src carries the GitHub release origins the download hub's artifact verification fetches (a CSP without them killed every Verify click) and the Google-tag origins the measurement container talks to (the library script, the GA4 collection endpoints). */}
+        <meta httpEquiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://www.googletagmanager.com https://www.google-analytics.com; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob: https://github.com https://objects.githubusercontent.com https://release-assets.githubusercontent.com https://www.googletagmanager.com https://www.google-analytics.com https://analytics.google.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
         <meta name="referrer" content="strict-origin-when-cross-origin" />
         <meta name="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), interest-cohort=()" />
         {/* The page-level SoftwareApplication card (ONE card per page: the home page used to render this PLUS the root layout's own — two same-name entities with split fields, which crawlers read as conflicting structured data. The layout now carries the complete card — the download URLs and the OS list are global product facts — and this block stays REMOVED from the home page; the richer page card is gone, the layout card below is the single source). */}
@@ -89,6 +103,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             __html: JSON.stringify({
               "@context": "https://schema.org",
               "@type": "SoftwareApplication",
+    "image": [`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/og-image.png`],
               name: "DupeXam",
               applicationCategory: "UtilitiesApplication",
               url: "https://hossambalaha.github.io/DupeXam/",

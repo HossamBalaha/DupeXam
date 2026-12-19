@@ -60,7 +60,8 @@ export function PruneDisposedRecords(prev: IdeState, gonePaths: Set<string>): Pa
   // The detail card's target group rides the SAME old-member translation the expanded set uses (a numeric index that survives compaction can point at a DIFFERENT group after a splice — the card used to silently retarget).
   let groupDetail: number | null = null;
   if (prev.groupDetail !== null) {
-    const oldTarget = prev.groups[prev.groupDetail];
+    // groupDetail stores a GROUPIDX, not an array position (similar groups carry GroupIdx >= 1,000,000 — the array probe read a DIFFERENT group's record, or none, so the detail card silently retargeted after a disposition pruned a similar group).
+    const oldTarget = prev.groups.find((group) => group.GroupIdx === prev.groupDetail) ?? null;
     if (oldTarget) {
       const survivingMember = oldTarget.Members.find((idx) => remap.has(idx));
       if (survivingMember !== undefined) {
@@ -79,8 +80,8 @@ export function RerunWithCriteria(prev: IdeState, criteria: ScanCriteria): { Fil
   // The filter re-application: the REAL scanner filters — the hand-rolled copy diverged (a brace-alternation exclude matched nothing, root:pattern tokens were tested literally, and multi-dot extensions broke), so a "Re-run changed filters" silently re-included the excluded trees.
   const filters = Scanner.BuildFilters(criteria);
   const rootNameOf = (path: string): string => path.split("/")[0] ?? "";
-  // The hidden-DIRECTORY guard the walk-time dirFilter owns (a re-run after toggling SkipHidden ON over an already-enumerated tree still prunes .git/.cache subtrees — the file-level Accepts only checks the NAME dot-prefix).
-  const files = prev.files.filter((file) => filters.Accepts(file.Path, file.Path.slice(rootNameOf(file.Path).length + 1), file.Name, file.Size, rootNameOf(file.Path)) && (!criteria.SkipHidden || !file.Path.split("/").some((segment) => segment.startsWith("."))));
+  // The hidden-DIRECTORY guard the walk-time dirFilter owns (a re-run after toggling SkipHidden ON over an already-enumerated tree still prunes .git/.cache subtrees). The ROOT NAME segment is EXCLUDED — the walk-time filter tests only the path BELOW the granted root, so a granted folder literally named ".staging" or ".backup" must survive the re-run exactly as it survived the scan (the old check once dissolved an entire dot-named root on a filter-only re-run).
+  const files = prev.files.filter((file) => filters.Accepts(file.Path, file.Path.slice(rootNameOf(file.Path).length + 1), file.Name, file.Size, rootNameOf(file.Path)) && (!criteria.SkipHidden || !file.Path.split("/").slice(1).some((segment) => segment.startsWith("."))));
   // The record reset over CLONES (the previous state's records are shared objects — mutating them mid-flight rewrote history under React's feet).
   const cloned = files.map((file) => ({ ...file, GroupIdx: -1, Score: 0 }));
   // The exact regroup over the carried digests (null digests never group — the vanished files).

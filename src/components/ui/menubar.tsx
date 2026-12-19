@@ -7,8 +7,13 @@ import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-/** The menu-tooltips switch (inlined from the dead lib/menu-tooltips.ts — ): false renders bare items. */
+/** The menu-tooltips switch (inlined from the dead lib/menu-tooltips.ts — ): false renders bare items. The PROVIDER below is the only writer — the app shell wires it to the Settings ▸ Interface ▸ Menu tooltips row (the context's default-true with no provider once made the setting a dead switch: the cards rendered no matter what it read). */
 const MenuTooltipsContext = React.createContext<boolean>(true);
+
+/** Provide the menu-tooltip switch from the shell (menu-bar.tsx wires this to ide.settings.ui.menuTooltips). */
+export function MenuTooltipsProvider({ enabled, children }: { enabled: boolean; children: React.ReactNode }) {
+  return <MenuTooltipsContext.Provider value={enabled}>{children}</MenuTooltipsContext.Provider>;
+}
 
 /** Styled tooltip bridge for menu items — the item's `title` string
  * renders as a fast (250 ms) app-styled tooltip instead of the

@@ -104,11 +104,6 @@ export function WorkspaceWelcome() {
           <Button variant="outline" size="sm" onClick={() => window.open("https://dupexam.readthedocs.io/", "_blank", "noopener,noreferrer")}>
             Read the documentation
           </Button>
-          {ide.checkpoint && (
-            <Button size="sm" onClick={() => void ide.ResumeCheckpoint()} title={`The saved enumeration holds ${ide.checkpoint.FileCount.toLocaleString()} files from ${ide.checkpoint.RootNames.join(", ")} — resume it without re-walking the tree`}>
-              Resume the saved scan ({ide.checkpoint.FileCount.toLocaleString()} files)
-            </Button>
-          )}
         </div>
         {/* The hints grid. */}
         <div className="mt-6 grid grid-cols-1 gap-x-6 gap-y-1 rounded border bg-[var(--surface)] p-3 sm:grid-cols-2">

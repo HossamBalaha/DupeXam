@@ -169,4 +169,19 @@ if logo_512_rgba is not None:
   splash_img.save(os.path.join(PUBLIC, "splash-logo.png"))
   print("  splash-logo.png (512x512, transparent background)")
 
+# maskable-192x192.png / maskable-512x512.png — the DEDICATED adaptive-icon art.
+# The site.webmanifest previously declared the FULL-BLEED "any" icons as maskable
+# too: Android launchers clip a maskable icon to a shape whose safe zone is the
+# central ~80%, and the badge mark (which reaches the canvas edge region) got
+# chopped. The maskable renders the logo scaled to 80% on a solid emerald canvas
+# so the whole mark sits inside the safe zone whatever the launcher's mask.
+if logo_512_rgba is not None:
+  for maskable_size in (192, 512):
+    canvas = Image.new("RGBA", (maskable_size, maskable_size), (5, 150, 105, 255))
+    mark = logo_512_rgba.resize((int(maskable_size * 0.8), int(maskable_size * 0.8)), Image.LANCZOS)
+    offset = ((maskable_size - mark.width) // 2, (maskable_size - mark.height) // 2)
+    canvas.paste(mark, offset, mark)
+    canvas.save(os.path.join(PUBLIC, f"maskable-{maskable_size}x{maskable_size}.png"))
+    print(f"  maskable-{maskable_size}x{maskable_size}.png (the 80% safe-zone adaptive art)")
+
 print("Done.")

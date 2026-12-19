@@ -44,6 +44,15 @@ describe("KeepersFor — the one keeper-set implementation every surface reads",
     expect(keepers.size).toBe(0);
   });
 
+  it("the composite ProtectFolder:: form carries a folder path that itself contains :: (the guarded split)", () => {
+    // A real folder path can contain the composite separator (a drive-ish "Disk::Two" label); the old split("::") truncated the root to "Disk" and the strategy shielded NOTHING.
+    const oddFiles = [Record("Disk::Two/Archive/a.txt", 100), Record("Disk::Two/Archive/b.txt", 100), Record("Work/a.txt", 100)];
+    const oddGroup: DuplicateGroup = { GroupIdx: 0, Kind: "Exact", Hash: "h", Size: 10, Members: [0, 1, 2], Score: 100, Wasted: 20 };
+    const selected = SelectionOps.AllButKeepers(oddFiles, [oddGroup], "ProtectFolder::Disk::Two/Archive", new Set());
+    // Both Archive copies stay shielded; only the Work copy is selected.
+    expect([...selected]).toEqual([2]);
+  });
+
   it("ApplyStrategy and AllButKeepers agree with KeepersFor for every strategy (the surfaces can never disagree)", () => {
     STRATEGIES.forEach((strategy) => {
       const applied = Selector.ApplyStrategy(strategy.Id, files, [group], "Archive");

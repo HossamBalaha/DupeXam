@@ -1,4 +1,4 @@
-/** The GPU hash worker — the accelerator lane for the QUICK stage. On boot it probes the WebGPU adapter, compiles the batch SHA-256 pipeline (gpu-core's WGSL) and posts its one-time GpuReady handshake: the pool routes SHA-256 quick jobs here ONLY after a successful handshake, and retires the lane otherwise (the CPU lanes then carry the whole scan — the fallback reason surfaces in the scan card and the log). The probe is TIMEOUT-RACED (requestAdapter and requestDevice carry no spec timeout — a wedged driver leaves the promise pending forever and the Accelerator row reads "probing" for eternity; the race retires the lane honestly instead) and the boot result is CACHED: the worker is a session-long singleton that later scans RE-ADOPT, and their GpuProbe control message replays the cached handshake with no second requestAdapter at all — the structural fix for the "stuck probing the WebGPU adapter from the second run" defect (a terminated worker's live device leaked the adapter, and the machine's next requestAdapter hung). Jobs arrive one File at a time and are BATCHED: the flush triggers on 256 staged files, 16 MiB of staged bytes or a 12 ms hold, whichever comes first; one dispatch then hashes every staged stream in parallel (one workgroup per file) and the per-job Done results ride back in the ordinary message contract (Start/Progress pings included, so the pool's liveness watchdog works unchanged). The staged byte stream per file is EXACTLY the CPU quick stream (the decimal size salt + the head/middle/tail windows — the same QuickSlices windows worker-core samples), so the GPU digest and the CPU digest for one file are the same value. */
+/** The GPU hash worker — the accelerator lane for the QUICK stage. On boot it probes the WebGPU adapter, compiles the batch SHA-256 pipeline (gpu-core's WGSL) and posts its one-time GpuReady handshake: the pool routes SHA-256 quick jobs here ONLY after a successful handshake, and retires the lane otherwise (the CPU lanes then carry the whole scan — the fallback reason surfaces in the scan card and the log). The ENTIRE boot — requestAdapter + requestDevice + the pipeline compile — races ONE overall 12-second budget (the old per-step races summed to 24s+ on slow drivers and the Accelerator row read "probing… 30s"; the single budget retires the lane honestly inside 12 seconds total no matter which step stalls) and the boot result is CACHED: the worker is a session-long singleton that later scans RE-ADOPT, and their GpuProbe control message replays the cached handshake with no second requestAdapter at all — the structural fix for the "stuck probing the WebGPU adapter from the second run" defect (a terminated worker's live device leaked the adapter, and the machine's next requestAdapter hung). Jobs arrive one File at a time and are BATCHED: the flush triggers on 256 staged files, 16 MiB of staged bytes or a 12 ms hold, whichever comes first; one dispatch then hashes every staged stream in parallel (one workgroup per file) and the per-job Done results ride back in the ordinary message contract (Start/Progress pings included, so the pool's liveness watchdog works unchanged). The staged byte stream per file is EXACTLY the CPU quick stream (the decimal size salt + the head/middle/tail windows — the same QuickSlices windows worker-core samples), so the GPU digest and the CPU digest for one file are the same value. */
 import { GPU_SHA256_WGSL, GPU_BATCH_LIMITS, StageQuickStream } from "./gpu-core";
 import { QuickSlices } from "./worker-core";
 import type { HashJob, HashResult, HashPing, GpuProbeMessage, GpuShutdownMessage } from "./hash-worker";
@@ -107,7 +107,7 @@ async function Flush(): Promise<void> {
   try {
     // The staging buffer: every stream concatenated, each at its 4-byte aligned offset (the alignment pads BETWEEN streams, never inside one).
     const totalBytes = batch.reduce((acc, job) => acc + job.Bytes.length, 0);
-    const stagedBuffer = new Uint8Array(Math.ceil(totalBytes / 4) * 4);
+    const stagedBuffer = new Uint8Array(Math.ceil(totalBytes / 4) * 4 + 4 * batch.length);
     let runningOffset = 0;
     batch.forEach((job) => {
       // The aligned start (a stream never straddles a word boundary — the shader's word reads depend on it).
@@ -167,7 +167,7 @@ async function Flush(): Promise<void> {
 /** The queueing dispatcher: one job at a time stages its bytes, the batch flushes on the caps or the timer. */
 let stagingTail: Promise<void> = Promise.resolve();
 
-/** The boot probe's timeout: requestAdapter and requestDevice carry NO spec timeout, and a wedged driver leaves the promise pending forever — the Accelerator row would read "probing the WebGPU adapter…" for eternity (the "stuck from the second run" report). The race retires the lane honestly inside this window instead. */
+/** The boot probe's OVERALL deadline: requestAdapter and requestDevice carry NO spec timeout, and a wedged driver leaves the promise pending forever — the Accelerator row would read "probing the WebGPU adapter…" for eternity (the "stuck from the second run" report). The ONE budget covers the adapter request AND the device request AND the pipeline compile TOGETHER (the old per-step 12-second races summed: a slow adapter answering near its own 12s window plus a slow device request plus the compile could show "probing… 30s" before retiring — the budget now retires the lane honestly inside 12 seconds TOTAL, never the sum of the parts). */
 const GPU_PROBE_TIMEOUT_MS = 12000;
 
 /** Whether the one-time boot has settled (a GpuProbe that arrives before the settle needs no reply of its own — the boot's own GpuReady post IS the reply). */
@@ -176,22 +176,16 @@ let bootSettled = false;
 /** The cached boot result (every later adoption's GpuProbe replays it — a warm singleton never re-probes the adapter). */
 let bootResult: { Kind: "GpuReady"; Ok: boolean; Label: string } | null = null;
 
-/** Race one probe promise against the timeout (the timeout loses the race cleanly when the adapter answers in time). */
-function WithTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s (the adapter never answered — a wedged driver or a blacklisted device)`)), ms);
-    promise.then((value: T) => {
-      clearTimeout(timer);
-      resolve(value);
-    }, (error: unknown) => {
-      clearTimeout(timer);
-      reject(error instanceof Error ? error : new Error(String(error)));
-    });
-  });
-}
-
-/** The boot probe (the GpuReady handshake — cached and replayed for every later adoption). */
+/** The boot probe (the GpuReady handshake — cached and replayed for every later adoption). The WHOLE boot — the adapter request, the device request and the compute-pipeline compile — races the ONE overall deadline, so the probing row retires within 12 seconds TOTAL no matter which step stalls (a per-step race summed past 30 seconds on slow drivers; the single budget cannot). */
 async function Boot(): Promise<void> {
+  // The overall deadline resolver (the settle short-circuits every step's await — a slow adapter can never push the device request past the budget).
+  let deadlineHit = false;
+  const deadline = new Promise<never>((_, reject) => {
+    setTimeout(() => {
+      deadlineHit = true;
+      reject(new Error("the WebGPU boot exceeded its 12-second overall budget (adapter + device + pipeline compile) — the lane retires and the CPU lanes carry the scan"));
+    }, GPU_PROBE_TIMEOUT_MS);
+  });
   try {
     const gpu = (navigator as unknown as { gpu?: GpuLike }).gpu;
     if (!gpu) {
@@ -199,13 +193,22 @@ async function Boot(): Promise<void> {
       self.postMessage(bootResult);
       return;
     }
-    const adapter = await WithTimeout(gpu.requestAdapter({ powerPreference: "high-performance" }), GPU_PROBE_TIMEOUT_MS, "requestAdapter");
+    // The step helper (a step that lands after the deadline reads as the budget's failure — never a second slow wait).
+    const step = async <T,>(promise: Promise<T>, label: string): Promise<T> => {
+      if (deadlineHit) {
+        throw new Error("the overall boot budget was already spent");
+      }
+      return promise.catch((error: unknown) => {
+        throw error instanceof Error ? error : new Error(`${label}: ${String(error)}`);
+      });
+    };
+    const adapter = await step(Promise.race([gpu.requestAdapter({ powerPreference: "high-performance" }), deadline]), "requestAdapter");
     if (!adapter) {
       bootResult = { Kind: "GpuReady", Ok: false, Label: "requestAdapter returned no adapter (the shell may have hardware acceleration disabled, or the drivers refused the WebGPU backend)" };
       self.postMessage(bootResult);
       return;
     }
-    const acquired = await WithTimeout(adapter.requestDevice(), GPU_PROBE_TIMEOUT_MS, "requestDevice");
+    const acquired = await step(Promise.race([adapter.requestDevice(), deadline]), "requestDevice");
     const shaderModule = acquired.createShaderModule({ code: GPU_SHA256_WGSL });
     // The explicit "auto" layout — GPUPipelineDescriptorBase.layout is a REQUIRED member (Firefox rejects an undefined layout with "Required member is undefined", which silently retired the GPU lane on every Firefox build; "auto" derives the bind-group layout from the shader's own declarations).
     const built = acquired.createComputePipeline({ layout: "auto", compute: { module: shaderModule, entryPoint: "main" } });
@@ -216,7 +219,7 @@ async function Boot(): Promise<void> {
     bootResult = { Kind: "GpuReady", Ok: true, Label: adapterLabel };
     self.postMessage(bootResult);
   } catch (probeError) {
-    // The probe, the timeout or the compile failed — the honest handshake retires the lane before any job is routed, and the Label names the exact failure (the pool surfaces it in the scan card's GPU fallback row instead of a generic "adapter was not usable").
+    // The probe, the budget or the compile failed — the honest handshake retires the lane before any job is routed, and the Label names the exact failure (the pool surfaces it in the scan card's GPU fallback row instead of a generic "adapter was not usable").
     bootResult = { Kind: "GpuReady", Ok: false, Label: `the WebGPU probe failed: ${String((probeError as Error)?.message ?? probeError)}` };
     self.postMessage(bootResult);
   } finally {

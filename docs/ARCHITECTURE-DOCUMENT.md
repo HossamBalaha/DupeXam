@@ -2,10 +2,10 @@
 
 ```{admonition} TL;DR
 :class: tip
-This document describes the real architecture of the 0.1.0 tree, written against the source: a module-layout table across six layers (marketing pages, the IDE shell, the split React store, the workbench views, the engine under src/lib/dupexam/, and the platform scripts), the staged scan pipeline with its key invariants, the single-context state model with its three coordinated selection sets, and the disposition path from wizard through audit and restore. It closes with the verification surfaces — 224 vitest tests across 20 files, the 1,000-file deterministic corpus, and the bun run check / bun run build gates — and the four deployment surfaces: the standalone server, GitHub Pages, the electron-builder matrix, and ReadTheDocs. Use it to locate a responsibility before reading any module.
+This document describes the real architecture of the 0.2.0 tree, written against the source: a module-layout table across six layers (marketing pages, the IDE shell, the split React store, the workbench views, the engine under src/lib/dupexam/, and the platform scripts), the staged scan pipeline with its key invariants, the single-context state model with its three coordinated selection sets, and the disposition path from wizard through audit and restore. It closes with the verification surfaces — 287 vitest tests across 26 files, the 1,000-file deterministic corpus, and the bun run check / bun run build gates — and the four deployment surfaces: the standalone server, GitHub Pages, the electron-builder matrix, and ReadTheDocs. Use it to locate a responsibility before reading any module.
 ```
 
-This document describes the REAL architecture of the 0.1.0 tree — the module layout, the scan pipeline, the state model and the deployment surfaces. It is written against the source (`src/lib/dupexam/`, `src/components/dupexam/`, `src/app/`), not against intent.
+This document describes the REAL architecture of the 0.2.0 tree — the module layout, the scan pipeline, the state model and the deployment surfaces. It is written against the source (`src/lib/dupexam/`, `src/components/dupexam/`, `src/app/`), not against intent.
 
 ## The system at a glance
 
@@ -38,7 +38,7 @@ flowchart LR
 | The IDE shell | `src/app/ide/page.tsx` | The window chrome: the Radix menubar, the resizable sources sidebar, the Scan/Results tabs, the bottom output panel, the status footer, the command palette, the settings dialog, the aux modals and the disposition wizards. The shell owns no domain logic. |
 | The store | `src/components/dupexam/ide-types.tsx`, `ide-state.tsx`, `ide-actions.ts`, `ide-scan.ts`, `ide-mutations.ts` | The single React context store: the state shape, the action map (selection, strategies, settings, toasts), the scan orchestrator (the runner closures the actions delegate through) and the pure state transforms (the post-disposition prune, the filter-only re-run). |
 | The workbench views | `results-view.tsx`, `scan-view.tsx`, `dialogs.tsx`, `panels.tsx`, `menu-bar.tsx`, `settings-dialog.tsx`, `command-palette.tsx`, `guided-tour.tsx`, `app-wizard.tsx`, `workspace-welcome.tsx`, `status-footer.tsx`, `dialog-host.tsx` | The surfaces: the virtualized results table, the group cards, the thumbnail gallery, the biggest-wins list and the beginner overview, the scan sidebar, the auxiliary modals (strategies with the per-strategy `?` help, recovery, operations, log, wasted-by-folder), the disposition wizards, the settings rail and the onboarding pair. |
-| The engine | `src/lib/dupexam/` | The pure domain layer: the five-stage pipeline, the worker pool, the scanner and its filter compiler, the selector (the 21 strategies and the selection set operations), the executor (move/trash/delete/export + the recovery engine), the results filter/export module, the storage (IndexedDB), the themes, the settings schema, the ZIP writer, the digests, the logger and the provider compatibility layer. |
+| The engine | `src/lib/dupexam/` | The pure domain layer: the five-stage pipeline, the worker pool, the scanner and its filter compiler, the selector (the 21 strategies and the selection set operations), the executor (move/trash/delete/export) and the recovery engine (`recovery.ts`, re-exported through the executor), the results filter/export module, the storage (IndexedDB), the themes, the settings schema, the ZIP writer, the digests, the logger and the provider compatibility layer. |
 | The platform | `electron-main.js`, `preload.js`, `scripts/*.mjs`, `scripts/*.py` | The Electron main process (port resolution, the origin-checked OS-trash bridge, the navigation guards), the contextBridge preload (the `webUtils.getPathForFile` resolver + the trash call), the dev/server/desktop launchers, the standalone-tree copier, the delivery-archive builder and the deterministic test-corpus generator. |
 
 ## The scan pipeline
@@ -98,7 +98,7 @@ flowchart TD
 
 ## The verification surfaces
 
-- **The unit suites** — 224 vitest tests across 20 files (`tests/`): the engine stages, the scanner filter grammar, the selector contracts, the executor's manifest checksum, the ZIP writer, the logger ring, the export escaping and the strategy registry shape.
+- **The unit suites** — 287 vitest tests across 26 files (`tests/`): the engine stages, the scanner filter grammar, the selector contracts, the executor's manifest checksum, the ZIP writer, the logger ring, the export escaping and the strategy registry shape.
 - **The deterministic test corpus** — `python3 scripts/MakeTestCorpus.py` builds a 1,000-file folder (800 unique + 200 byte-identical copies across 130 groups, sizes from ~171 B to ~1.9 MB) with a ground-truth manifest; a scan of the granted `SampleLibrary` folder (Min size 0 B) must surface every planted group.
 - **The delivery gates** — `bun run check` (lint + typecheck + the unit suites) and `bun run build` (the standalone production build the desktop shell boots).
 

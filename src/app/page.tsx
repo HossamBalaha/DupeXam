@@ -13,14 +13,17 @@ import packageJson from "../../package.json";
  */
 
 export const metadata: Metadata = {
-  title: "DupeXam — the local-first duplicate file workbench",
+  // ABSOLUTE: the root layout's %s · DupeXam template appends to a plain child title — the fully-branded landing title rendered as "…workbench · DupeXam" (the brand twice) in tabs and SERPs.
+  title: { absolute: "DupeXam — the local-first duplicate file workbench" },
   description: "DupeXam finds duplicate files with a five-stage SHA-256 pipeline, marks one keeper per group with 21 selection strategies, and moves, trashes or deletes the rest with recovery manifests and a full audit log — entirely in your browser or as a desktop app. No uploads, no accounts.",
   alternates: { canonical: "/" },
   openGraph: {
     title: "DupeXam — the local-first duplicate file workbench",
     description: "Five-stage checksum verification, 21 keeper strategies, recoverable dispositions and audit logging — entirely on your machine.",
     type: "website",
-    // The explicit images (a page-level openGraph object REPLACES the root layout's — the hero page, the most-shared URL, was the only public page with no og:image card while /download/ inherited the layout's).
+    // The explicit images (a page-level openGraph object REPLACES the root layout's — the hero page, the most-shared URL, was the only public page with no og:image card while /download/ inherited the layout's). The url + siteName ride along for the same reason: a replaced object drops every field it does not re-declare.
+    url: "/",
+    siteName: "DupeXam",
     images: [{ url: "./og-image.png", width: 1200, height: 630, alt: "DupeXam — the local-first duplicate file workbench" }],
   },
   // The Twitter card rides the same fields the OpenGraph object carries — the hero page is the most-shared URL, so it names the product (not the generic root card the client routes inherit).
@@ -57,7 +60,7 @@ export default function LandingPage() {
             </span>
             <h1 className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
               The duplicate file workbench that runs
-              <span className="text-emerald-600 dark:text-emerald-400"> entirely on your machine</span>
+              <span className="text-emerald-700 dark:text-emerald-400"> entirely on your machine</span>
             </h1>
             <p className="max-w-xl text-[15px] leading-relaxed text-muted-foreground">
               DupeXam scans real folders, verifies duplicates with a multi-stage SHA-256 pipeline, scores fuzzy
@@ -82,7 +85,7 @@ export default function LandingPage() {
             </div>
             <p className="text-[12px] text-muted-foreground">
               Prefer a window?{" "}
-              <Link href="/download/" className="font-medium text-emerald-600 underline-offset-2 hover:underline dark:text-emerald-400">
+              <Link href="/download/" className="font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-400">
                 The download hub
               </Link>{" "}
               carries the installers, the per-platform install steps and every SHA-256 checksum.
@@ -125,7 +128,7 @@ export default function LandingPage() {
                   </div>
                   <div className="flex flex-col gap-0.5 font-mono text-[9.5px] text-muted-foreground">
                     <span>quick hash ······ 96 colliding</span>
-                    <span className="text-emerald-600 dark:text-emerald-400">SHA-256 ✓ 61 exact groups</span>
+                    <span className="text-emerald-700 dark:text-emerald-400">SHA-256 ✓ 61 exact groups</span>
                   </div>
                 </div>
               ),
@@ -144,7 +147,7 @@ export default function LandingPage() {
             },
           ].map((s) => (
             <div key={s.step} className="flex flex-col gap-2 rounded-2xl border border-border/60 bg-card p-5">
-              <span className="flex size-8 items-center justify-center rounded-full bg-emerald-600/10 text-sm font-bold text-emerald-600 dark:text-emerald-400" aria-hidden="true">
+              <span className="flex size-8 items-center justify-center rounded-full bg-emerald-600/10 text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-hidden="true">
                 {s.step}
               </span>
               <h3 className="text-[15px] font-semibold">{s.title}</h3>
@@ -166,7 +169,7 @@ export default function LandingPage() {
           <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {PILLARS.map((pillar) => (
               <div key={pillar.title} className="flex flex-col gap-2.5 rounded-2xl border border-border/60 bg-card p-5">
-                <pillar.icon className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <pillar.icon className="size-5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                 <h3 className="text-[15px] font-semibold">{pillar.title}</h3>
                 <p className="text-[13px] leading-relaxed text-muted-foreground">{pillar.body}</p>
               </div>
@@ -209,13 +212,13 @@ export default function LandingPage() {
           ].map((card) => (
             card.external ? (
               <a key={card.href} href={card.href} target="_blank" rel="noopener noreferrer" className="group flex flex-col gap-2 rounded-2xl border border-border/60 bg-card p-5 transition-colors hover:border-emerald-500/40 hover:bg-emerald-500/[0.04]">
-                <card.icon className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <card.icon className="size-5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                 <h3 className="text-[15px] font-semibold group-hover:text-emerald-700 dark:group-hover:text-emerald-400">{card.title}</h3>
                 <p className="text-[13px] leading-relaxed text-muted-foreground">{card.body}</p>
               </a>
             ) : (
               <Link key={card.href} href={card.href} className="group flex flex-col gap-2 rounded-2xl border border-border/60 bg-card p-5 transition-colors hover:border-emerald-500/40 hover:bg-emerald-500/[0.04]">
-                <card.icon className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <card.icon className="size-5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                 <h3 className="text-[15px] font-semibold group-hover:text-emerald-700 dark:group-hover:text-emerald-400">{card.title}</h3>
                 <p className="text-[13px] leading-relaxed text-muted-foreground">{card.body}</p>
               </Link>

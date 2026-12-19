@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-What happens to selected files: the three dispositions — move (the only recoverable one, writing an OP-….recovery manifest), trash (.dupexam-trash/<OpId>/ in the browser or the OS trash on desktop), and permanent delete (the typed DELETE gate) — compared in a table across recoverability, confirmation gates, what is written, and the Firefox/Safari fallback. Every wizard opens with a dry-run toggle, verifies each file's quick digest before acting, and carries a live progress strip whose Cancel the rest button is the single stop path. The page also covers the browser ZIP-export degradation (Delete is refused with the reason), where operation logs land, and how the results table prunes itself after an operation settles.
+What happens to selected files: the three dispositions — move (the only recoverable one, writing an OP-….recovery manifest), trash (.dupexam-trash/<OpId>/ in the browser or the OS trash on desktop), and permanent delete (the typed DELETE gate) — compared in a table across recoverability, confirmation gates, what is written, and the Firefox/Safari fallback. Every wizard opens with a dry-run toggle, inspects the source before acting (trash and delete skip files that changed since the scan; a move re-verifies and moves the file's CURRENT bytes), and carries a live progress strip whose Cancel the rest button is the single stop path. The page also covers the browser ZIP-export degradation (Delete is refused with the reason), where operation logs land, and how the results table prunes itself after an operation settles.
 ```
 
 {guilabel} What happens to selected files: move (recoverable), trash (not recoverable), or permanent delete (not recoverable) — each through its wizard from the Move / Trash / Delete buttons on the Results view toolbar.
@@ -24,7 +24,7 @@ flowchart TD
   style F fill:#b91c1c,color:#fff
 ```
 
-Every disposition verifies each file's quick digest against the scan-time sample before touching it — a file that changed since the scan is skipped with a named reason (the verification accepts both quick-hash algorithms, so an xxHash64 scan disposes exactly like a SHA-256 scan). Move reports each file's own failure reason; the per-operation audit record is failure-isolated (a full IndexedDB never flips a successful move into an error path).
+Every disposition inspects the source before touching it (the inspection accepts the scan's quick-hash algorithm — any of the eight in the registry): trash and delete skip a file that changed since the scan with a named reason, while a MOVE re-verifies at move time and moves the file's CURRENT bytes — the manifest entry carries the fresh size and a fresh SHA-256, and the toast names the "moved with fresh bytes" board. A vanished file (a stale row) is skipped everywhere and prunes from the results (the old note said "both quick-hash algorithms, so an xxHash64 scan disposes exactly like a SHA-256 scan). Move reports each file's own failure reason; the per-operation audit record is failure-isolated (a full IndexedDB never flips a successful move into an error path).
 
 | | Move | Trash | Delete |
 | --- | --- | --- | --- |
@@ -35,7 +35,7 @@ Every disposition verifies each file's quick digest against the scan-time sample
 
 ## Dry run, progress, and cancel
 
-Every wizard opens with a **Dry run** toggle — the exact destination paths render without touching a file, and the report replaces the disposition. The default state of the toggle is a setting (Settings ▸ Scan ▸ Dry run by default). Once a real operation runs, the wizard locks every configuration input (the choices were consumed when the operation started) and carries a live progress strip — the done/total counter, a progress bar, and the current file's path.
+Every wizard opens with a **Dry run** toggle — the exact destination paths render without touching a file, and the report replaces the disposition. The preview resolves names under the **same conflict policy the real run uses** (a skip-policy preview shows the skip, an overwrite preview shows the plain name), and the dry run honors the cancel probe and reports progress like the real one — a huge tree's preview is never a progress-free block. The default state of the toggle is a setting (Settings ▸ Scan ▸ Dry run by default). Once a real operation runs, the wizard locks every configuration input (the choices were consumed when the operation started) and carries a live progress strip — the done/total counter, a progress bar, and the current file's path.
 
 ```{mermaid}
 flowchart TD
@@ -53,7 +53,7 @@ The footer's **Cancel** button — the one beside the wizard's action button —
 
 ## Move to folder (recoverable)
 
-**Move** on the Results view toolbar opens the wizard: it collects the destination, the structure mode (preserve or flatten), and the conflict policy (suffix, skip, or overwrite), shows a review list, then executes. Before any file moves, DupeXam verifies the source digest — a file that changed since the scan is skipped with a named reason, never moved blind. The destination receives `<OpId>.recovery` — the undo manifest, checksum-validated by the four-block SHA-256 over the entries, summary, destination name and source-root names — plus `DupeXam-Log-OP-….txt` and `.json`, the human and machine readable operation logs. The pre-move manifest is also persisted to the IndexedDB Manifests store, so a copy survives beside the destination even if the disk copy is lost. This is the only recoverable disposition.
+**Move** on the Results view toolbar opens the wizard: it collects the destination, the structure mode (preserve or flatten), and the conflict policy (suffix, skip, or overwrite), shows a review list, then executes. Before any file moves, DupeXam re-verifies the source: a changed file still moves — its CURRENT bytes land, the manifest entry carries the fresh size and a fresh SHA-256 (with an honest "Moved the file's CURRENT bytes — it changed since the scan" note), and the copy-vs-source verification inside the move still guards a mid-write mutation. Only a vanished file (a stale row) is skipped, never moved blind. The destination receives `<OpId>.recovery` — the undo manifest, checksum-validated by the four-block SHA-256 over the entries, summary, destination name and source-root names — plus `DupeXam-Log-OP-….txt` and `.json`, the human and machine readable operation logs. The pre-move manifest is also persisted to the IndexedDB Manifests store, so a copy survives beside the destination even if the disk copy is lost. This is the only recoverable disposition.
 
 ## App trash (not recoverable)
 
@@ -69,7 +69,24 @@ On browsers without the File System Access API, Move and Trash export the select
 
 ## Where logs land and what is recorded
 
-Move and trash logs land inside the operation folder automatically. Every operation is recorded in the operations audit history — the Operations dialog (Tools ▸ Operation history…) and the Operations tab of the bottom panel (`Ctrl+J`) — with its mode, volume, and recoverability state, persisted in the IndexedDB `Operations` store, and exportable as CSV. The wizards, the RecoveryEngine, and the manifest format live in `src/lib/dupexam/executor.ts`.
+Move and trash logs land inside the operation folder automatically. Every operation is recorded in the operations audit history — the Operations dialog (Tools ▸ Operation history…) and the Operations tab of the bottom panel (`Ctrl+J`) — with its mode, volume, and recoverability state, persisted in the IndexedDB `Operations` store, and exportable as CSV. The wizards and the manifest format live in `src/lib/dupexam/executor.ts`; the RecoveryEngine (and `ValidateRecoveryRoots`) live in `src/lib/dupexam/recovery.ts`, re-exported from the executor module.
+
+## Restoring: the recovery dialog
+
+Tools ▸ **Recovery** (or a manifest chip in the operations history) loads any `OP-….recovery`
+or `ORG-….recovery` file. The load row prints a friendly one-line summary — which undo record,
+how many entries, how many bytes, how many moved — never a raw JSON fragment; the manifest card
+beneath carries the full identity (the operation id, the format version, the application
+stamp, the destination, the entry-by-entry table with wrapping long paths). The desktop build
+resolves the folders the operation itself remembered (no re-grant while they exist); a browser
+re-grants the destination and the original root, and the restore replays every entry to its
+exact original path, idempotently, with a per-entry report.
+
+**A fully successful restore settles the manifest for good**: the app stamps `RestoredAt` into
+the IndexedDB copy and rewrites the on-disk `.recovery` file on both builds (the desktop bridge, or the browser's remembered destination handle — best-effort). Loading a
+stamped manifest keeps the restore buttons locked across sessions and reloads, and the Smart
+Organizer's Undo Last Organization skips it — **no recovery executes twice**. A partial failure
+stamps nothing: the buttons stay open for the retry.
 
 ## After the operation
 

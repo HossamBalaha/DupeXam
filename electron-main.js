@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-const {app, BrowserWindow, dialog, ipcMain, screen: screenModule, shell} = require("electron");
+const {app, BrowserWindow, dialog, ipcMain, nativeTheme, screen: screenModule, shell} = require("electron");
 const PathModule = require("node:path");
 const FileSystemModule = require("node:fs");
 const NetModule = require("node:net");
@@ -39,6 +39,8 @@ let resolvedLogFilePath = null;
 // garbage-collectable once that scope ends (the icon silently disappears);
 // the reference keeps it alive for the session.
 let trayInstance = null;
+// The deferred update check — the auto-update wiring sets it; the server-ready callback fires it once the main window exists (an early check whose only prompt needs a window could fire before CreateMainWindow and be dropped forever).
+let deferredUpdateCheck = () => {};
 
 /** The window every user-facing surface should target — the MAIN window when it exists (the getAllWindows()[0] fallback used to hand the SPLASH to the tray, the second-instance handler and the update dialogs during boot: the splash is created first and destroyed ~320 ms later, so a click in that window targeted a dying window). */
 function MainWindowForUi() {
@@ -95,7 +97,6 @@ function ApplyGpuFallbackSwitches() {
     LogMessage(`GPU fallback config read failed: ${gpuError}`);
   }
 }
-ApplyGpuFallbackSwitches();
 
 // Determine if the app is running in a packaged state or development environment.
 const isPackaged = app.isPackaged;
@@ -130,6 +131,8 @@ if (process.env.PORTABLE_EXECUTABLE_DIR) {
     LogMessage(`Portable data redirect failed: ${portableError}`);
   }
 }
+// The GPU/ANGLE fallback switches read the desktop config AFTER the portable-data redirect above — a portable build's config lives in the redirected userData, and the read must never touch the installed build's %APPDATA% copy.
+ApplyGpuFallbackSwitches();
 
 /* ─── Sudo / elevated-launch sandbox handling (Linux) ───────────────
  * Launching the desktop app with `sudo` (or as root) is common on Ubuntu,
@@ -181,7 +184,7 @@ let portNumber = DEFAULT_PORT_NUMBER;
 // Declare the variable for the main browser window instance.
 let mainWindowInstance = null;
 // The held cold-start deep link (a macOS open-url or a duplicate-launch link that arrived while NO window existed — parked here and delivered once the first window paints; discarding it would silently drop the requested command).
-let pendingDeepLink = null;
+let pendingDeepLinks = [];
 // Declare the variable for the splash browser window instance.
 let splashWindowInstance = null;
 // The last splash stage-report timestamp — throttles the wait label.
@@ -227,8 +230,8 @@ function DescribeDupexamDeepLink(link) {
 
 /** Ask the user before a link opens the app (a custom-protocol link can be clicked anywhere — the explicit gate is the honest contract). */
 async function ConfirmDeepLink(link) {
-  // Focus the MAIN window first (the splash can still be alive on a cold start — the link must never land on it) so the dialog is never orphaned behind it.
-  const win = mainWindowInstance ?? BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed()) ?? null;
+  // Focus the MAIN window first (the MainWindowForUi semantics skip the splash — a cold-start link confirmed against the splash painted the dialog on a frameless 360x360 window that died 320 ms later).
+  const win = MainWindowForUi();
   if (!win) {
     return false;
   }
@@ -252,15 +255,15 @@ async function ConfirmDeepLink(link) {
 function DeliverDeepLink(link) {
   // The workbench route the command names ("tour" rides the ?tour=1 deep link the workbench already understands).
   const target = link.command === "tour" ? `http://127.0.0.1:${portNumber}/ide/?tour=1` : `http://127.0.0.1:${portNumber}/ide/`;
-  // The MAIN window owns the link (the getAllWindows()[0] fallback delivered cold-start links to the SPLASH, which was destroyed ~320ms later — the tour never opened).
-  const win = mainWindowInstance ?? BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed()) ?? null;
+  // The MAIN window owns the link (the MainWindowForUi semantics skip the splash — the old getAllWindows fallback delivered cold-start links to the SPLASH, which was destroyed ~320 ms later, and its .loadURL could never fire on a destroyed window).
+  const win = MainWindowForUi();
   if (win) {
     win.loadURL(target).catch(() => LogMessage(`The deep-link navigation failed (the window closed): dupexam://${link.command}`));
     LogMessage(`Deep link delivered: dupexam://${link.command}`);
   }
 }
 
-/** Handle one raw link string from any entry point (argv, open-url, second-instance): parse, confirm, deliver. A link that arrives while NO window exists is HELD (not discarded) — the first-paint callback delivers it. */
+/** Handle one raw link string from any entry point (argv, open-url, second-instance): parse, confirm, deliver. A link that arrives while NO MAIN window exists is HELD (not discarded) — the first-paint callback delivers it. The held links form a QUEUE (a single-slot holder silently replaced the first link when a second arrived during a slow boot). */
 async function HandleDupexamDeepLink(rawUrl) {
   // The parse gate (a foreign URL never reaches the dialog).
   const link = ParseDupexamDeepLink(rawUrl);
@@ -268,11 +271,10 @@ async function HandleDupexamDeepLink(rawUrl) {
     LogMessage(`Refused a malformed deep link: ${rawUrl}`);
     return;
   }
-  // No window yet (a macOS cold-start open-url lands before whenReady's window creation — Electron's documented cold-start pattern): park the link; the WaitForServer callback delivers it once the first window paints.
-  const anyWindow = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed()) ?? null;
-  if (!mainWindowInstance && !anyWindow) {
-    pendingDeepLink = link;
-    LogMessage(`Held a cold-start deep link for the first window: dupexam://${link.command}`);
+  // No MAIN window yet (a macOS cold-start open-url lands before whenReady's window creation, and the boot splash alone must never own a link — it is destroyed the moment the window paints): park the link; the first-paint callback delivers it once the real window exists.
+  if (!MainWindowForUi()) {
+    pendingDeepLinks.push(link);
+    LogMessage(`Held a cold-start deep link for the first window: dupexam://${link.command} (queue depth ${pendingDeepLinks.length})`);
     return;
   }
   // The user's explicit Allow (a Deny leaves the app exactly where it was).
@@ -312,7 +314,7 @@ process.on("unhandledRejection", (reason) => {
   }
 });
 
-// Log any uncaught synchronous exception to the debug file.
+// Log any uncaught synchronous exception to the debug file, then EXIT — a swallow-everything handler left the process limping in an undefined state (the in-process server's late EADDRINUSE once rode this handler into a two-minute silent splash instead of the honest fatal dialog).
 process.on("uncaughtException", (error) => {
   // The same guard as above (an exception inside THIS handler kills the process outright).
   try {
@@ -321,6 +323,9 @@ process.on("uncaughtException", (error) => {
   } catch {
     // Logging is best-effort inside the fatal handlers.
   }
+  // An uncaught exception in the MAIN process is fatal by contract: the app quits (isExitConfirmed bypasses the renderer's close prompt, which may itself be wedged).
+  isExitConfirmed = true;
+  app.exit(1);
 });
 
 /** The preferred port override (DUPEXAM_PORT env first, then the desktop config chain — the user-data pick the settings dialog writes, the installer's copy next to the exe, the resources copy). */
@@ -391,7 +396,7 @@ function IsAllowedSender(event) {
  * the .dupexam-trash folder inside a granted root. */
 ipcMain.handle("dupexam:trash-file", async (event, rawPath) => {
   // The normalized path (the renderer joins OS paths with "/"; Node normalize folds the mixed separators into the platform form).
-  const path = rawPath ? PathModule.normalize(rawPath) : rawPath;
+  const path = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
   // The sender gate (only the EXACT local app origin may call the bridge — see IsAllowedSender above).
   if (!IsAllowedSender(event)) {
     console.warn("[DupeXam] the OS trash bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
@@ -417,7 +422,7 @@ ipcMain.handle("dupexam:trash-file", async (event, rawPath) => {
  * without the bridge degrades to copying the containing folder path. */
 ipcMain.handle("dupexam:show-in-folder", async (event, rawPath) => {
   // The normalized path (the same mixed-separator fold).
-  const path = rawPath ? PathModule.normalize(rawPath) : rawPath;
+  const path = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
   // The sender gate (the exact-origin contract — IsAllowedSender above).
   if (!IsAllowedSender(event)) {
     console.warn("[DupeXam] the reveal bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
@@ -444,7 +449,7 @@ ipcMain.handle("dupexam:show-in-folder", async (event, rawPath) => {
  * degrades to opening the file's own bytes in a new tab through a blob URL. */
 ipcMain.handle("dupexam:open-file", async (event, rawPath) => {
   // The normalized path (the same mixed-separator fold).
-  const path = rawPath ? PathModule.normalize(rawPath) : rawPath;
+  const path = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
   // The sender gate (the exact-origin contract — IsAllowedSender above).
   if (!IsAllowedSender(event)) {
     console.warn("[DupeXam] the open-file bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
@@ -505,9 +510,9 @@ function NativeFsPathGate(value, mustExist) {
 
 ipcMain.handle("dupexam:move-file", async (event, rawSrcPath, rawDestRootPath, rawRelName, conflictPolicy) => {
   // The normalized paths (every probe, rename and copy then addresses the SAME path string the renderer built).
-  const srcPath = rawSrcPath ? PathModule.normalize(rawSrcPath) : rawSrcPath;
-  const destRootPath = rawDestRootPath ? PathModule.normalize(rawDestRootPath) : rawDestRootPath;
-  const relName = rawRelName ? PathModule.normalize(rawRelName) : rawRelName;
+  const srcPath = typeof rawSrcPath === "string" && rawSrcPath.length > 0 ? PathModule.normalize(rawSrcPath) : rawSrcPath;
+  const destRootPath = typeof rawDestRootPath === "string" && rawDestRootPath.length > 0 ? PathModule.normalize(rawDestRootPath) : rawDestRootPath;
+  const relName = typeof rawRelName === "string" && rawRelName.length > 0 ? PathModule.normalize(rawRelName) : rawRelName;
   // The sender gate (the exact-origin contract every bridge carries).
   if (!IsAllowedSender(event)) {
     console.warn("[DupeXam] the move-file bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
@@ -530,17 +535,17 @@ ipcMain.handle("dupexam:move-file", async (event, rawSrcPath, rawDestRootPath, r
       if (conflictPolicy === "skip") {
         return {Ok: false, Reason: "skipped — the destination already has a same-name file (skip policy)", Skipped: true};
       }
-      // The suffix walk: name (1).ext, name (2).ext …
+      // The suffix walk: name (1).ext, name (2).ext … (the cap is INCLUSIVE: 99 existing collisions still leaves "name (100).ext" usable — the old `suffix >= 100` guard rejected the 100th name it never tested).
       const directory = PathModule.dirname(finalPath);
       const base = PathModule.basename(finalPath);
       const dot = base.lastIndexOf(".");
       const stem = dot > 0 ? base.slice(0, dot) : base;
       const ext = dot > 0 ? base.slice(dot) : "";
       let suffix = 1;
-      while (FileSystemModule.existsSync(PathModule.join(directory, `${stem} (${suffix})${ext}`)) && suffix < 100) {
+      while (suffix <= 100 && FileSystemModule.existsSync(PathModule.join(directory, `${stem} (${suffix})${ext}`))) {
         suffix += 1;
       }
-      if (suffix >= 100) {
+      if (suffix > 100) {
         return {Ok: false, Reason: "the destination has 100 same-name collisions (the suffix cap)", Skipped: true};
       }
       target = PathModule.join(directory, `${stem} (${suffix})${ext}`);
@@ -581,7 +586,12 @@ ipcMain.handle("dupexam:move-file", async (event, rawSrcPath, rawDestRootPath, r
         FileSystemModule.rmSync(target, {force: true});
         return {Ok: false, Reason: "checksum safety — the copied size mismatched, the source is untouched"};
       }
-      FileSystemModule.rmSync(srcPath, {force: true});
+      // The source removal — a busy source (an antivirus or indexer holding it on Windows) fails WITHOUT stranding the verified copy: the failed unlink keeps the copy as the next attempt's conflict (the caller's suffix policy mints a fresh name), so the source never duplicates silently — report exactly what happened instead.
+      try {
+        FileSystemModule.rmSync(srcPath, {force: true});
+      } catch (unlinkError) {
+        return {Ok: false, Reason: `the copy landed but the source could not be removed (${unlinkError && unlinkError.code ? unlinkError.code : unlinkError && unlinkError.message ? unlinkError.message : "refused"}) — the verified copy stays at ${PathModule.basename(target)} and the source is untouched`, FinalName: PathModule.basename(target), FinalPath: target};
+      }
     }
     return {Ok: true, FinalName: PathModule.basename(target), FinalPath: target};
   } catch (error) {
@@ -591,7 +601,7 @@ ipcMain.handle("dupexam:move-file", async (event, rawSrcPath, rawDestRootPath, r
 
 ipcMain.handle("dupexam:delete-file", async (event, rawPath) => {
   // The normalized path (the same mixed-separator fold).
-  const targetPath = rawPath ? PathModule.normalize(rawPath) : rawPath;
+  const targetPath = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
   // The sender gate (the exact-origin contract).
   if (!IsAllowedSender(event)) {
     console.warn("[DupeXam] the delete-file bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
@@ -611,7 +621,7 @@ ipcMain.handle("dupexam:delete-file", async (event, rawPath) => {
 
 ipcMain.handle("dupexam:write-text-file", async (event, rawDirPath, fileName, text) => {
   // The normalized directory path (the same mixed-separator fold).
-  const dirPath = rawDirPath ? PathModule.normalize(rawDirPath) : rawDirPath;
+  const dirPath = typeof rawDirPath === "string" && rawDirPath.length > 0 ? PathModule.normalize(rawDirPath) : rawDirPath;
   // The sender gate (the exact-origin contract).
   if (!IsAllowedSender(event)) {
     console.warn("[DupeXam] the write-text-file bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
@@ -636,7 +646,7 @@ ipcMain.handle("dupexam:write-text-file", async (event, rawDirPath, fileName, te
 
 ipcMain.handle("dupexam:remove-empty-dir", async (event, rawDirPath) => {
   // The normalized directory path (the same mixed-separator fold).
-  const dirPath = rawDirPath ? PathModule.normalize(rawDirPath) : rawDirPath;
+  const dirPath = typeof rawDirPath === "string" && rawDirPath.length > 0 ? PathModule.normalize(rawDirPath) : rawDirPath;
   // The sender gate (the exact-origin contract).
   if (!IsAllowedSender(event)) {
     console.warn("[DupeXam] the remove-empty-dir bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
@@ -688,7 +698,8 @@ ipcMain.handle("dupexam:set-progress", (event, ratio) => {
     return {Ok: false};
   }
   try {
-    const clamped = typeof ratio === "number" && Number.isFinite(ratio) ? Math.max(-1, Math.min(1, ratio)) : -1;
+    // The clamp: anything outside [0, 1] — NaN, a negative fraction, an over-count — reads as the CLEAR value (-1): Electron removes the bar for ANY value < 0, so a -0.3 slipping through Math.max(-1, …) silently cleared it, NaN cleared it with a silent Ok, and > 1 painted a false "complete". Only a genuine 0-1 ratio paints.
+    const clamped = typeof ratio === "number" && Number.isFinite(ratio) && ratio >= 0 ? Math.min(1, ratio) : -1;
     win.setProgressBar(clamped);
     return {Ok: true};
   } catch {
@@ -711,6 +722,34 @@ ipcMain.handle("dupexam:file-size", async (event, targetPath) => {
     return {Ok: true, Size: stat.isFile() ? stat.size : -1};
   } catch {
     return {Ok: true, Size: -1};
+  }
+});
+
+/* ── THE FILE-TIMES BRIDGE — the Smart Organizer's By-Creation-Date technique reads the TRUE
+ * birth time the filesystem carries (Windows and macOS keep one; Linux ext4 often does not),
+ * with the mtime always riding along as the honest fallback (a 0 birth time reads as
+ * "unknown" in the renderer, never as 1970). */
+ipcMain.handle("dupexam:file-times", async (event, rawPath) => {
+  // The normalized path (the same mixed-separator fold every bridge carries).
+  const targetPath = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
+  // The sender gate (the exact-origin contract).
+  if (!IsAllowedSender(event)) {
+    console.warn("[DupeXam] the file-times bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
+    return {Ok: false};
+  }
+  if (typeof targetPath !== "string" || targetPath.length === 0 || PathModule.isAbsolute(targetPath) === false) {
+    return {Ok: false};
+  }
+  try {
+    // The stat (birthtimeMs is the filesystem's own creation record; 0 means the platform keeps none).
+    const stat = FileSystemModule.statSync(targetPath);
+    return {
+      Ok: true,
+      BirthMs: stat.isFile() && Number.isFinite(stat.birthtimeMs) && stat.birthtimeMs > 0 ? Math.round(stat.birthtimeMs) : 0,
+      MtimeMs: Number.isFinite(stat.mtimeMs) ? Math.round(stat.mtimeMs) : 0,
+    };
+  } catch {
+    return {Ok: false};
   }
 });
 
@@ -884,6 +923,63 @@ function CreateSplashWindow() {
   }
 }
 
+// Read the persisted theme's page background from the app's userData partition (the same
+// "dupexam.settings.v1" localStorage record the web app's boot script reads) — the native window
+// background then matches the theme BEFORE any web content composites, so the splash → IDE
+// handoff never flashes a foreign color. A missing/corrupt record, a missing file, or any error
+// falls back to the default light background (#f7f8f9) — never the old hardcoded near-black.
+function ReadPersistedThemeBackground() {
+  try {
+    const leveldbDir = PathModule.join(app.getPath("userData"), "Partitions", "dupexam", "Local Storage", "leveldb");
+    const candidates = [leveldbDir, PathModule.join(app.getPath("userData"), "Local Storage", "leveldb")];
+    for (const dir of candidates) {
+      if (!FileSystemModule.existsSync(dir)) continue;
+      // The .log/.ldb files carry the raw localStorage records; a _KEY prefix scan finds the settings JSON without a LevelDB parser (the value is stored as a UTF-8 JSON string inside the record).
+      for (const file of FileSystemModule.readdirSync(dir)) {
+        if (!file.endsWith(".log") && !file.endsWith(".ldb")) continue;
+        try {
+          const raw = FileSystemModule.readFileSync(PathModule.join(dir, file)).toString("latin1");
+          const marker = "dupexam.settings.v1";
+          const at = raw.indexOf(marker);
+          if (at === -1) continue;
+          // The JSON payload follows the key: scan forward for the first "{" and parse to the matching close (a tolerant read — a malformed record falls back).
+          const start = raw.indexOf("{", at);
+          if (start === -1) continue;
+          let depth = 0;
+          for (let i = start; i < raw.length && i - start < 200000; i += 1) {
+            const ch = raw[i];
+            if (ch === "{") depth += 1;
+            if (ch === "}") {
+              depth -= 1;
+              if (depth === 0) {
+                const parsed = JSON.parse(raw.slice(start, i + 1));
+                // The system mode resolves through the OS (nativeTheme) — the same prefers-color-scheme the web app's boot script consults.
+                const dark = parsed.themeMode === "dark" || (parsed.themeMode === "system" && nativeTheme.shouldUseDarkColors);
+                const themeId = typeof parsed.themeId === "string" ? parsed.themeId : "dupexam-light";
+                // The theme's --bg value (kept in step with the palette table; unknown ids fall back to the default pair).
+                const bgByTheme = {
+                  "dupexam-light": "#f7f8f9", "dupexam-dark": "#0e1116",
+                  "github-light": "#ffffff", "github-dark": "#0d1117",
+                  "catppuccin-latte": "#eff1f5", "catppuccin-mocha": "#1e1e2e",
+                  "dracula": "#282a36", "nord": "#2e3440", "nord-light": "#f2f4f8",
+                  "paper-sepia": "#f6f0e4", "gruvbox-light": "#fbf1c7",
+                };
+                const fallback = dark ? "#0e1116" : "#f7f8f9";
+                return bgByTheme[themeId] ?? fallback;
+              }
+            }
+          }
+        } catch (_fileError) {
+          // One unreadable leveldb file — try the next.
+        }
+      }
+    }
+  } catch (themeError) {
+    LogMessage(`The persisted theme read fell back to the default background: ${themeError.message}`);
+  }
+  return "#f7f8f9";
+}
+
 // Update the splash's BOOT-PROGRESS stage line — best-effort: a missing/destroyed splash simply swallows the update. Stages are short, human labels; the transitions fade in the label itself.
 function UpdateSplashStage(stageLabel) {
   if (splashWindowInstance === null) return;
@@ -897,10 +993,62 @@ function UpdateSplashStage(stageLabel) {
   }
 }
 
+// Force the MAIN window to the foreground after the splash dies — the Windows-safe raise. A plain focus() after the splash's destruction is a SetForegroundWindow from a process that just LOST the foreground (the OS hands activation to the previously-focused app when the splash closes), and Windows denies that with a taskbar flash instead of a raise — the "I have to click the app in the taskbar" experience. The brief alwaysOnTop raise on Windows forces the Z-order past the denial, then releases it; a delayed re-check focuses once more when the first attempt was beaten by the handoff, and macOS resolves through app.focus() first.
+function FocusMainWindowAfterSplash() {
+  // The window must exist and be alive.
+  if (mainWindowInstance === null || mainWindowInstance.isDestroyed()) {
+    return;
+  }
+  try {
+    // A minimized window must restore before it can focus.
+    if (mainWindowInstance.isMinimized()) {
+      mainWindowInstance.restore();
+    }
+    // macOS resolves the app activation first (the dock-level focus), then the window raise.
+    if (process.platform === "darwin") {
+      app.focus();
+    }
+    // The Windows foreground denial workaround: a one-beat alwaysOnTop raise lifts the window above the denial, then releases.
+    if (process.platform === "win32") {
+      mainWindowInstance.setAlwaysOnTop(true, "screen-saver");
+    }
+    mainWindowInstance.show();
+    mainWindowInstance.focus();
+    mainWindowInstance.moveTop();
+    if (process.platform === "win32") {
+      mainWindowInstance.setAlwaysOnTop(false);
+    }
+    LogMessage("Focused the main window after the splash closed.");
+    // The handoff retry: the OS can still hand activation to the previously-focused app a beat AFTER the raise above (the splash's destroy completes asynchronously on some shells); one delayed re-check recovers the focus so the boot never ends behind another window.
+    setTimeout(() => {
+      if (mainWindowInstance === null || mainWindowInstance.isDestroyed() || mainWindowInstance.isFocused()) {
+        return;
+      }
+      try {
+        if (process.platform === "win32") {
+          mainWindowInstance.setAlwaysOnTop(true, "screen-saver");
+        }
+        mainWindowInstance.show();
+        mainWindowInstance.focus();
+        mainWindowInstance.moveTop();
+        if (process.platform === "win32") {
+          mainWindowInstance.setAlwaysOnTop(false);
+        }
+        LogMessage("Re-focused the main window (the first post-splash raise lost the activation race).");
+      } catch (retryError) {
+        LogMessage(`Post-splash focus retry failed: ${retryError.message}`);
+      }
+    }, 450);
+  } catch (focusError) {
+    // A failed focus never blocks the boot — the window is already visible.
+    LogMessage(`Post-splash focus failed: ${focusError.message}`);
+  }
+}
+
 // Close and destroy the splash window instance safely — with a FADE OUT first: the splash document's <img> gets a 300 ms opacity transition, then the window destroys, so the splash → app cut is a continuous crossfade.
 function CloseSplashWindow() {
-  // Check the splash window instance currently exists.
-  if (splashWindowInstance !== null) {
+  // Check the splash window instance currently exists (and is alive — an app.quit during the fade once destroyed it under this function's feet).
+  if (splashWindowInstance !== null && !splashWindowInstance.isDestroyed()) {
     // Guard the fade so a failing executeJavaScript never blocks the close.
     try {
       // Ask the splash document to fade its logo out over 300 ms.
@@ -914,16 +1062,21 @@ function CloseSplashWindow() {
     }
     // Destroy the splash after the fade has had its 300 ms.
     setTimeout(() => {
-      // Check again — the window may already be gone.
-      if (splashWindowInstance !== null) {
+      // Check again — the window may already be gone (the closed handler below nulls the reference; isDestroyed covers the in-between beat where the reference survived a destroy).
+      if (splashWindowInstance !== null && !splashWindowInstance.isDestroyed()) {
         // Close the splash window.
         splashWindowInstance.close();
-        // Nullify the reference to allow garbage collection.
-        splashWindowInstance = null;
         // Log the successful closure of the splash.
         LogMessage("Splash window closed.");
       }
+      // Nullify the reference to allow garbage collection (safe even when the closed handler already did).
+      splashWindowInstance = null;
+      // THE POST-SPLASH FOCUS: the splash owned the OS activation until this exact moment — the Windows-safe raise in FocusMainWindowAfterSplash recovers the foreground the OS tries to hand back to the previously-focused app, so the boot ends with the IDE as the active window.
+      FocusMainWindowAfterSplash();
     }, 320);
+  } else {
+    // No splash to close (the asset was missing, or it already died) — the focus contract still applies.
+    FocusMainWindowAfterSplash();
   }
 }
 
@@ -938,10 +1091,12 @@ function PrepareAndStartServer() {
     PathModule.join(process.resourcesPath, "app.asar.unpacked", ".next", "standalone"),
     PathModule.join(__dirname, ".next", "standalone"),
   ];
-  // The first existing candidate wins (a missing tree fails loudly below instead of booting a dying server).
+  // The first existing candidate wins (a missing tree is a KNOWN-FATAL condition — the fatal dialog fires NOW instead of burning the full two-minute server wait on a message that misdiagnoses the problem).
   const standaloneDir = standaloneCandidates.find((candidate) => FileSystemModule.existsSync(candidate));
   if (!standaloneDir) {
     LogMessage("No standalone build found (.next/standalone) — run `bun run build` first.");
+    dialog.showErrorBox("DupeXam could not start", `The application package is missing its server build (.next/standalone) — the workbench cannot boot.\n\nReinstall the app (or, in a development checkout, run \`bun run build\` first). The DupeXamDebugLog.log in your user data folder has the boot details.`);
+    setTimeout(() => app.quit(), 250);
     return;
   }
   // Define the absolute path to the Next.js server entry point.
@@ -950,38 +1105,13 @@ function PrepareAndStartServer() {
   LogMessage(`Standalone directory: ${standaloneDir}`);
   // Log the resolved server entry point path.
   LogMessage(`Server path: ${serverPath}`);
-
-  // Define the source path for Next.js static assets in the unpacked directory.
-  const staticSrc = PathModule.join(process.resourcesPath, "app.asar.unpacked", ".next", "static");
-  // Define the destination path for Next.js static assets in the standalone directory.
-  const staticDest = PathModule.join(standaloneDir, ".next", "static");
-  // Check if the static source exists and the static destination does not exist.
-  if (FileSystemModule.existsSync(staticSrc) && !FileSystemModule.existsSync(staticDest)) {
-    // Log the action of copying static assets.
-    LogMessage("Copying static assets to standalone directory.");
-    // Copy the static assets recursively to the standalone directory — GUARDED (an unwritable install directory used to throw here as an uncaught module-init exception).
-    try {
-      FileSystemModule.cpSync(staticSrc, staticDest, {recursive: true});
-    } catch (copyError) {
-      LogMessage(`Static asset copy failed (the server may serve 404s): ${copyError.message}`);
+  // The runtime asset verification (the build-time scripts/copy-standalone.mjs stages .next/static and public/ INTO the standalone tree — the old runtime "copy" branches read sources the packager never ships, so they were dead code that silently promised 404 protection that could never run; the honest replacement VERIFIES the staged assets and names a missing set loudly).
+  const requiredRuntimeAssets = [PathModule.join(standaloneDir, ".next", "static"), PathModule.join(standaloneDir, "public")];
+  requiredRuntimeAssets.forEach((assetDir) => {
+    if (!FileSystemModule.existsSync(assetDir)) {
+      LogMessage(`WARNING: the standalone tree is missing ${PathModule.basename(assetDir)} — the workbench may render without its static assets. Rebuild the package (bun run build) if the app appears unstyled.`);
     }
-  }
-
-  // Define the source path for Next.js public assets in the unpacked directory.
-  const publicSrc = PathModule.join(process.resourcesPath, "app.asar.unpacked", ".next", "standalone", "public");
-  // Define the destination path for Next.js public assets in the standalone directory.
-  const publicDest = PathModule.join(standaloneDir, "public");
-  // Check if the public source exists and the public destination does not exist.
-  if (FileSystemModule.existsSync(publicSrc) && !FileSystemModule.existsSync(publicDest)) {
-    // Log the action of copying public assets.
-    LogMessage("Copying public assets to standalone directory.");
-    // Copy the public assets recursively to the standalone directory — GUARDED (same unwritable-install-directory protection as the static copy above).
-    try {
-      FileSystemModule.cpSync(publicSrc, publicDest, {recursive: true});
-    } catch (copyError) {
-      LogMessage(`Public asset copy failed (the server may serve 404s): ${copyError.message}`);
-    }
-  }
+  });
 
   // Configure the environment variable for the server port.
   process.env.PORT = String(portNumber);
@@ -1085,10 +1215,17 @@ function CreateMainWindow() {
   try {
     // RESTORED GEOMETRY — the last session's bounds come back when they exist (clamped to a visible display); a first launch keeps the 1400×900 default + maximize.
     const restoredState = ReadWindowState();
+    // The title-bar test: a saved window counts as visible only when its DRAGGABLE region (the top 40 px band, at least 120 px wide) intersects a display's work area — the old strict rect-intersection accepted a 1-px sliver and restored a window whose title bar was permanently off-screen (undraggable with autoHideMenuBar).
     const stillVisible = restoredState !== null && screenModule.getAllDisplays().some((display) => {
       const wa = display.workArea;
-      return restoredState.x < wa.x + wa.width && restoredState.x + restoredState.width > wa.x && restoredState.y < wa.y + wa.height && restoredState.y + restoredState.height > wa.y;
+      const titleLeft = Math.max(restoredState.x, wa.x);
+      const titleRight = Math.min(restoredState.x + restoredState.width, wa.x + wa.width);
+      const titleTop = Math.max(restoredState.y, wa.y);
+      const titleBottom = Math.min(restoredState.y + 40, wa.y + wa.height);
+      return titleRight - titleLeft >= 120 && titleBottom - titleTop >= 20;
     });
+    // The persisted theme's background — read from the SAME localStorage shape the boot script reads (the settings JSON under the app's userData partition), so the NATIVE window background matches the theme the web app will paint before React renders a single element. The old hardcoded near-black (#0d1117) showed as a black flash behind the fading splash whenever the persisted theme was a LIGHT one (the default) — the window showed its own background during the beat between show() and the app's first composited frame.
+    const windowBackground = ReadPersistedThemeBackground();
     // Instantiate the main BrowserWindow with specified dimensions and preferences.
     mainWindowInstance = new BrowserWindow({
       width: restoredState && stillVisible ? restoredState.width : 1400,
@@ -1098,8 +1235,9 @@ function CreateMainWindow() {
       minHeight: 600,
       show: false,
       title: "DupeXam",
-      backgroundColor: "#0d1117",
-      icon: PathModule.join(publicDir, "android-chrome-512x512.png"),
+      backgroundColor: windowBackground,
+      // The window icon: the purpose-built multi-size ICO on Windows (the 16/24/32 px taskbar sizes render crisp instead of a downscaled 512 PNG), the high-resolution PNG on macOS and Linux.
+      icon: PathModule.join(publicDir, process.platform === "win32" && FileSystemModule.existsSync(PathModule.join(publicDir, "icon.ico")) ? "icon.ico" : "android-chrome-512x512.png"),
       autoHideMenuBar: true,
       webPreferences: {
         contextIsolation: true,
@@ -1136,6 +1274,15 @@ function CreateMainWindow() {
       LogMessage(`The workbench failed to load: ${loadError && loadError.message ? loadError.message : loadError}`);
       dialog.showErrorBox("DupeXam could not open the workbench", `The local server stopped answering while the window opened.\n\nRelaunch the app, and if it repeats, the debug log lives at:\n${resolvedLogFilePath ?? "(the user data folder)"}\n\n${loadError && loadError.message ? loadError.message : ""}`);
     });
+    // The first-paint watchdog: the TCP probe can pass while the first HTTP request still deadlocks (a wedged middleware) — ready-to-show then never fires, the main window stays hidden, and the frameless skip-taskbar splash had NO close button and NO timeout. Past the deadline the window shows anyway and the splash dies, so the app is never unclosable.
+    setTimeout(() => {
+      if (mainWindowInstance !== null && !mainWindowInstance.isDestroyed() && !mainWindowInstance.isVisible()) {
+        LogMessage("The workbench did not paint within the first-paint window — showing the window with the splash closed (the page may still be loading).");
+        mainWindowInstance.show();
+        mainWindowInstance.focus();
+        CloseSplashWindow();
+      }
+    }, 45000);
     // Log the successful loading of the URL into the main window.
     LogMessage("Browser window created and URL loaded.");
 
@@ -1143,6 +1290,8 @@ function CreateMainWindow() {
     mainWindowInstance.once("ready-to-show", () => {
       // Show the main window FIRST, then start the splash fade — the always-on-top splash keeps covering it while it fades, so the user sees one continuous crossfade into the boot logo instead of a hard cut.
       mainWindowInstance.show();
+      // Take the focus explicitly — the splash OWNS the focus until it dies 320 ms later, and the OS may drop focus to nowhere instead of handing it to the now-visible workbench. The explicit call guarantees the boot ends with the IDE focused and ready for input.
+      mainWindowInstance.focus();
       // Begin fading the splash out over the now-visible main window.
       CloseSplashWindow();
       // Warn once when the app was launched elevated (sudo/root): the Chromium sandbox is disabled for this session — a plain, human explanation instead of Chromium's cryptic refusal text.
@@ -1181,16 +1330,18 @@ function CreateMainWindow() {
     });
     mainWindowInstance.webContents.setWindowOpenHandler(({url}) => {
       // External links open in the system browser, never in the privileged shell window — and only http(s) URLs reach openExternal (any other scheme stays denied; the old path handed file:/smb:/custom-protocol URLs straight to the OS).
-      if (!url.startsWith(`http://127.0.0.1:${portNumber}/`) && !url.startsWith(`http://localhost:${portNumber}/`)) {
-        try {
-          const parsed = new URL(url);
-          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-            void shell.openExternal(url);
-          }
-        } catch {
-          // An unparseable URL is ignored (denied below either way).
+      const isAppOrigin = (() => { try { const parsed = new URL(url); return parsed.origin === `http://127.0.0.1:${portNumber}` || parsed.origin === `http://localhost:${portNumber}`; } catch { return false; } })();
+      if (url.startsWith(`http://127.0.0.1:${portNumber}/`) || url.startsWith(`http://localhost:${portNumber}/`) || isAppOrigin) {
+        // A same-origin popup (the app's own blob/print windows) opens in a plain unprivileged window — the old deny-everything handler made the renderer's documented blob-URL fallback impossible inside the shell.
+        return {action: "allow", overrideBrowserWindowOptions: {webPreferences: {contextIsolation: true, nodeIntegration: false, sandbox: true}}};
+      }
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          void shell.openExternal(url);
         }
-        return {action: "deny"};
+      } catch {
+        // An unparseable URL is ignored (denied below either way).
       }
       return {action: "deny"};
     });
@@ -1212,19 +1363,23 @@ function CreateMainWindow() {
      * native fallback below run. A confirmed answer sets the flag so
      * window-all-closed → app.quit() cannot re-prompt. */
     const askExitInRenderer = () => {
-      // Ask the renderer to show its IDE-styled confirmation — a Promise<boolean>: true = exit confirmed, false = cancelled, and null/undefined (no prompt registered / rejection) = cannot ask.
-      return mainWindowInstance.webContents
-        .executeJavaScript(
-          "new Promise((resolve) => {" +
-            "if (typeof window.dupexamDesktopClosePrompt === 'function') {" +
-            "window.dupexamDesktopClosePrompt().then((exitFlag) => resolve(exitFlag === true)).catch(() => resolve(null));" +
-            "} else {" +
-            "resolve(null);" +
-            "}" +
-            "})",
-          true
-        )
-        .catch(() => null);
+      // Phase 1 — the REGISTRATION PROBE, bounded: does the page register the IDE-styled prompt at all? A busy renderer (a blocked main thread never evaluates the probe), a dead one, or a non-IDE surface answers within the 2.5 s bound; anything else means the page CAN ask and the modal is on screen.
+      const probe = Promise.race([
+        mainWindowInstance.webContents.executeJavaScript("typeof window.dupexamDesktopClosePrompt === 'function'", true).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+      // Phase 2 — the ASK itself, UNBOUNDED: the user is looking at the IDE-styled modal, so the answer arrives when they click it. A timeout here is the double-dialog bug (the native fallback fired while the IDE modal was still open, and the user got TWO exit questions for one click); the only exits are the user's answer, a renderer crash (the executeJavaScript rejects) or a navigation (the same rejection), which fall back to the native dialog honestly.
+      return probe.then((registered) => {
+        if (registered !== true) {
+          return null;
+        }
+        return mainWindowInstance.webContents
+          .executeJavaScript(
+            "window.dupexamDesktopClosePrompt().then((exitFlag) => exitFlag === true).catch(() => null)",
+            true
+          )
+          .catch(() => null);
+      });
     };
     const showNativeExitDialog = () => {
       dialog
@@ -1336,8 +1491,12 @@ app.whenReady().then(async () => {
   SetupCrashReporter();
   // Log the successful initialization of the Electron app.
   LogMessage("Electron app is ready.");
-  // The deep-link protocol registration (every launch re-answers the OS — a fresh install answers dupexam:// links from the first click; the .deb postinst carries the install-time desktop association for file managers and xdg-open).
-  app.setAsDefaultProtocolClient(APP_PROTOCOL);
+  // The deep-link protocol registration (every launch re-answers the OS — a fresh install answers dupexam:// links from the first click; the .deb postinst carries the install-time desktop association for file managers and xdg-open). PACKAGED BUILDS ONLY: an unpackaged dev launch once hijacked the machine's dupexam:// association to the dev binary path, and every link then opened the dev instance.
+  if (app.isPackaged) {
+    app.setAsDefaultProtocolClient(APP_PROTOCOL);
+  } else {
+    LogMessage("Development build — the dupexam:// protocol registration is skipped (the installed app owns the association).");
+  }
   // Resolve the serving port FIRST — the config chain's pick when one was made, else the default 3458, incrementing by 1 until a free port is found. Exhaustion THROWS — surfaced as a fatal dialog + quit instead of the old silent busy-port handoff.
   const preferredPort = ReadPreferredPortFromEnv();
   try {
@@ -1374,23 +1533,27 @@ app.whenReady().then(async () => {
   WaitForServer(() => {
     // The window on the freshly served workbench (the port question never interrupts a first launch — the default 3458 serves every target and Settings ▸ Desktop ▸ Desktop server port owns the change, applied at the next launch).
     CreateMainWindow();
-    // The held cold-start deep link (a macOS open-url that arrived while no window existed) delivers once the window paints — the confirmation dialog needs a window to sit on.
-    if (pendingDeepLink) {
-      const heldLink = pendingDeepLink;
-      pendingDeepLink = null;
-      LogMessage(`Delivering the held cold-start deep link: dupexam://${heldLink.command}`);
+    // Fire the deferred update check AFTER the main window exists (both update handlers bail on a missing window — a fast GitHub answer that arrived before the window was created was silently dropped for the whole session; the check previously fired BEFORE CreateMainWindow, the exact inverted order its own comment claimed).
+    deferredUpdateCheck();
+    // The held cold-start deep links (macOS open-url / duplicate-launch links that arrived while no MAIN window existed) deliver once the window paints — the confirmation dialog needs a window to sit on. The queue drains in arrival order; the argv link below joins the same queue (a cold start's argv link and a fast second click both survive).
+    const heldLinks = [...pendingDeepLinks];
+    pendingDeepLinks = [];
+    const coldStartLink = process.argv.find((arg) => arg.startsWith(`${APP_PROTOCOL}://`));
+    if (coldStartLink) {
+      const parsed = ParseDupexamDeepLink(coldStartLink);
+      if (parsed) {
+        heldLinks.push(parsed);
+        LogMessage(`Cold start carried a deep link: ${coldStartLink}`);
+      }
+    }
+    heldLinks.forEach((heldLink) => {
+      LogMessage(`Delivering a held cold-start deep link: dupexam://${heldLink.command}`);
       void (async () => {
         if (await ConfirmDeepLink(heldLink)) {
           DeliverDeepLink(heldLink);
         }
       })();
-    }
-    // The Windows cold-start deep link (a dupexam:// launch of a not-yet-running app carries the link in argv — the confirmation dialog delivers it once the window paints).
-    const coldStartLink = process.argv.find((arg) => arg.startsWith(`${APP_PROTOCOL}://`));
-    if (coldStartLink) {
-      LogMessage(`Cold start carried a deep link: ${coldStartLink}`);
-      void HandleDupexamDeepLink(coldStartLink);
-    }
+    });
   });
   // ── TRAY — quick access to the running instance: show the window (from any state) and quit. The tray icon reuses the app icon; errors degrade silently (headless Linux without a tray keeps working).
   try {
@@ -1408,7 +1571,10 @@ app.whenReady().then(async () => {
       }
     });
     if (trayIconPath && Tray) {
-      const trayIcon = nativeImage.createFromPath(trayIconPath).resize({width: 16, height: 16});
+      // The tray icon carries BOTH densities (a single 16x16 bitmap upscales blurry on retina macOS menu bars and undersized on 22 px Linux trays — the 32x32 representation answers the @2x pick).
+      const traySource = nativeImage.createFromPath(trayIconPath);
+      const trayIcon = traySource.resize({width: 16, height: 16});
+      trayIcon.addRepresentation({scaleFactor: 2, image: traySource.resize({width: 32, height: 32})});
       // MODULE-LEVEL ROOT — the Tray is a native object with event routing; a block-scoped const would become garbage-collectable the moment whenReady's scope ended and the tray icon could silently vanish mid-session.
       trayInstance = new Tray(trayIcon);
       trayInstance.setToolTip("DupeXam — the duplicate file workbench");
@@ -1448,8 +1614,9 @@ app.whenReady().then(async () => {
             }
           } catch { /* try the next candidate */ }
         }
-        autoUpdater.channel = channel;
+        // The channel assignment NEVER sets the file-based channel name — a "beta" channel fetches beta.yml, a file this pipeline never publishes (electron-builder ships latest*.yml only), so the pick silently served the identical stable feed. allowPrerelease does the real work instead: prerelease-flagged GitHub releases surface as betas and stable releases stay invisible to the beta watcher — the same file the stable lane reads, no nonexistent feed requested.
         autoUpdater.allowPrerelease = channel === "beta";
+        autoUpdater.allowDowngrade = false;
         LogMessage(`Update channel: ${channel}.`);
       } catch { /* no config — the stable default applies */ }
       autoUpdater.on("update-available", (info) => {
@@ -1488,10 +1655,12 @@ app.whenReady().then(async () => {
           }
         }).catch(() => undefined);
       });
-      autoUpdater.checkForUpdates().catch((checkError) => {
-        LogMessage(`Update check failed: ${checkError}`);
-      });
-      LogMessage("Auto-update wired (electron-updater).");
+      deferredUpdateCheck = () => {
+        autoUpdater.checkForUpdates().catch((checkError) => {
+          LogMessage(`Update check failed: ${checkError}`);
+        });
+      };
+      LogMessage("Auto-update wired (electron-updater; the check defers until the window exists).");
     }
   } catch (updaterError) {
     LogMessage(`Auto-update unavailable: ${updaterError}`);

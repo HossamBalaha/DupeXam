@@ -67,20 +67,25 @@ export function CommandPalette() {
   const activeItem = React.useRef<HTMLButtonElement>(null);
   // The previously-focused element (restored when the palette closes).
   const previouslyFocused = React.useRef<HTMLElement | null>(null);
+  // The live-context ref (the commands memo intentionally does NOT depend on the whole context — the commands that read LIVE state (the groups, the current theme set) read it through this ref, refreshed every render, so a run after a scan finds the groups and a custom theme created in Settings appears in the Themes group without rebuilding the list per render).
+  const ideRef = React.useRef(ide);
+  ideRef.current = ide;
   // The command list (memoized).
   const commands = React.useMemo<Command[]>(() => {
-    // The tab commands.
-    const tabs: { tab: "scan" | "results"; label: string }[] = [
+    // The tab commands (the organizer surfaces open on demand — the closable tabs the palette may re-open).
+    const tabs: { tab: "scan" | "results" | "organizer" | "organizer-preview"; label: string }[] = [
       { tab: "scan", label: "Go to the Scan tab" },
       { tab: "results", label: "Go to the Results tab" },
+      { tab: "organizer", label: "The Smart Organizer tab" },
+      { tab: "organizer-preview", label: "The cluster preview tab" },
     ];
     const list: Command[] = [
- ...tabs.map((entry) => ({ id: `tab.${entry.tab}`, label: entry.label, group: "Navigate", run: () => ide.SetTab(entry.tab) })),
-      { id: "scan.run", label: "Run a scan on the granted roots", group: "Scan", disabledWhileScanning: true, run: () => ide.RunScan() },
-      { id: "scan.pause", label: "Pause the running scan", group: "Scan", disabledWhileScanning: true, run: () => ide.PauseScan() },
-      { id: "scan.resume", label: "Resume the paused scan", group: "Scan", disabledWhileScanning: true, run: () => ide.ResumeScan() },
-      { id: "scan.cancel", label: "Cancel the running scan", group: "Scan", disabledWhileScanning: true, run: () => RequestScanCancel(ide) },
-      { id: "view.grouped", label: "Toggle grouped / flat results", group: "View", run: () => ide.ToggleGrouped() },
+ ...tabs.map((entry) => ({ id: `tab.${entry.tab}`, label: entry.label, group: "Navigate", run: () => { if (entry.tab === "organizer") { ideRef.current.OpenOrganizer(); } else if (entry.tab === "organizer-preview") { ideRef.current.OpenOrganizerPreview(); } else { ideRef.current.SetTab(entry.tab); } } })),
+      { id: "scan.run", label: "Run a scan on the granted roots", group: "Scan", disabledWhileScanning: true, run: () => ideRef.current.RunScan() },
+      { id: "scan.pause", label: "Pause the running scan", group: "Scan", disabledWhileScanning: true, run: () => ideRef.current.PauseScan() },
+      { id: "scan.resume", label: "Resume the paused scan", group: "Scan", disabledWhileScanning: true, run: () => ideRef.current.ResumeScan() },
+      { id: "scan.cancel", label: "Cancel the running scan", group: "Scan", disabledWhileScanning: true, run: () => RequestScanCancel(ideRef.current) },
+      { id: "view.grouped", label: "Toggle grouped / flat results", group: "View", run: () => ideRef.current.ToggleGrouped() },
       ...([
         { id: "table", label: "Results view: Table (the virtualized rows)" },
         { id: "cards", label: "Results view: Group cards" },
@@ -91,6 +96,10 @@ export function CommandPalette() {
       { id: "view.treemap", label: "Open the wasted-by-folder tree map", group: "View", run: () => ide.OpenAux("treemap") },
       { id: "panel.bottom", label: "Toggle the output panel", group: "View", run: () => ide.ToggleBottom() },
       { id: "panel.sidebar", label: "Toggle the sources sidebar", group: "View", run: () => ide.ToggleSidebar() },
+      { id: "organizer.open", label: "Open the Smart Organizer tab", group: "Organize", run: () => ideRef.current.OpenOrganizer() },
+      { id: "organizer.preview", label: "Open the cluster preview (the last analysis)", group: "Organize", run: () => ideRef.current.OpenOrganizerPreview() },
+      { id: "organizer.rulebuilder", label: "Open the visual rule builder", group: "Organize", run: () => ide.OpenRuleBuilder() },
+      { id: "organizer.undo", label: "Undo the last organization (the recovery dialog flow)", group: "Organize", run: () => void ide.UndoLastOrganization() },
       { id: "dialog.strategies", label: "Open the strategies dialog", group: "Dialogs", run: () => ide.OpenAux("strategies") },
       { id: "dialog.recovery", label: "Open the recovery dialog", group: "Dialogs", run: () => ide.OpenAux("recovery") },
       { id: "dialog.operations", label: "Open the operation history", group: "Dialogs", run: () => ide.OpenAux("operations") },
@@ -99,7 +108,7 @@ export function CommandPalette() {
       { id: "app.shortcuts", label: "Show keyboard shortcuts", group: "App", run: () => ide.OpenAux("shortcuts") },
       { id: "app.about", label: "About DupeXam", group: "App", run: () => ide.OpenAux("about") },
       { id: "app.support", label: "Support the project (the coffee QR)", group: "App", run: () => ide.OpenAux("support") },
-      { id: "view.biggest-group", label: "Open the biggest group's detail card", group: "View", disabledWhileScanning: true, run: () => { const groups = ide.groups; if (groups.length === 0) { ide.Toast("No groups yet — run a scan first.", "info", "Biggest group"); return; } const biggest = groups.reduce((best, group) => (group.Wasted > best.Wasted ? group : best), groups[0]); ide.SetTab("results"); ide.SetGroupDetail(biggest.GroupIdx); } },
+      { id: "view.biggest-group", label: "Open the biggest group's detail card", group: "View", disabledWhileScanning: true, run: () => { const groups = ideRef.current.groups; if (groups.length === 0) { ideRef.current.Toast("No groups yet — run a scan first.", "info", "Biggest group"); return; } const biggest = groups.reduce((best, group) => (group.Wasted > best.Wasted ? group : best), groups[0]); ideRef.current.SetTab("results"); ideRef.current.SetGroupDetail(biggest.GroupIdx); } },
       { id: "app.wizard", label: "Run the app wizard", group: "Help", run: () => ide.OpenAppWizard() },
       { id: "app.tour", label: "Show the guided tour", group: "Help", run: () => ide.StartTour() },
       { id: "app.corpus", label: "Rehearse safely with the test corpus", group: "Help", run: () => ide.OpenAux("corpus") },
@@ -121,8 +130,8 @@ export function CommandPalette() {
  ...AllThemes().map((theme) => ({ id: `theme.${theme.Id}`, label: `Theme: ${theme.Label}`, group: "Themes", run: () => ide.UpdateSettings({ themeId: theme.Id }) })),
     ];
     return list;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the list reads presets + the stable action map (re-bound per render but identical in behavior); depending on the whole context object rebuilt the entire command list every render.
-  }, [ide.presets]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the list reads presets + the stable action map (re-bound per render but identical in behavior); the settings object rides the deps so a custom theme saved in Settings joins the Themes group without rebuilding the list every render.
+  }, [ide.presets, ide.settings]);
   // The recently-run command ids (the empty palette floats them first — the power-user loop).
   const [recents, setRecents] = React.useState<string[]>(() => LoadRecentCommands());
   // The filtered commands (FUZZY subsequence scoring with recents floated on an empty query, capped at 24).
@@ -206,6 +215,17 @@ export function CommandPalette() {
       if (filtered.length > 0) {
         setActive((prev) => Math.max(0, prev - 1));
       }
+    } else if (event.key === "Home") {
+      // The WAI-ARIA combobox pattern's Home/End (first/last option — End once scrolled the page behind the overlay).
+      event.preventDefault();
+      if (filtered.length > 0) {
+        setActive(0);
+      }
+    } else if (event.key === "End") {
+      event.preventDefault();
+      if (filtered.length > 0) {
+        setActive(filtered.length - 1);
+      }
     } else if (event.key === "Enter") {
       event.preventDefault();
       const command = filtered[active];
@@ -223,7 +243,7 @@ export function CommandPalette() {
     <div className="fixed inset-0 z-50 flex justify-center bg-black/40 pt-24" onClick={() => ide.ClosePalette()} role="dialog" aria-modal="true" aria-label="Command palette">
       <div className="w-[560px] max-w-[92vw] overflow-hidden rounded-lg border bg-[var(--surface)] shadow-xl" onClick={(event) => event.stopPropagation()}>
         {/* The query input. */}
-        <input ref={input} value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }} onKeyDown={onKeyDown} placeholder="Type a command…" className="w-full border-b bg-transparent px-4 py-3 text-sm outline-none" aria-label="Command query" aria-controls="command-palette-list" role="combobox" aria-expanded="true" aria-activedescendant={filtered[active] ? `command-palette-option-${filtered[active].id}` : undefined} />
+        <input ref={input} value={query} onChange={(event) => { setQuery(event.target.value); setActive(0); }} onKeyDown={onKeyDown} placeholder="Type a command…" className="w-full border-b bg-transparent px-4 py-3 text-sm outline-none" aria-label="Command query" aria-controls="command-palette-list" role="combobox" aria-expanded="true" aria-haspopup="listbox" aria-activedescendant={filtered[active] ? `command-palette-option-${filtered[active].id}` : undefined} />
         {/* The results list (listbox semantics: options carry aria-selected; the active item scrolls into view). */}
         <div className="dupexam-scroll max-h-80" role="listbox" id="command-palette-list" aria-label="Matching commands" onKeyDown={(event) => { if (event.key === "Tab") { event.preventDefault(); input.current?.focus(); } }}>
           {filtered.map((command, i) => {

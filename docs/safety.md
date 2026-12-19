@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-This page explains why a duplicate claim is trustworthy and how the app refuses unsafe actions. A pair only reports after the quick checksum and the confirming full SHA-256 both collide (with byte verification on, members also compare literally), and every removal re-checks the source digest first — a file that changed since the scan is skipped with a named reason. The disposition ladder table covers all three dispositions — move (recoverable, .recovery manifest), trash and delete (both plainly labeled NOT recoverable, with delete requiring the typed DELETE gate) — each with a dry-run toggle and a live cancel, and there is no synthetic data path: every record comes from a granted root.
+This page explains why a duplicate claim is trustworthy and how the app refuses unsafe actions. A pair only reports after the quick checksum and the confirming full SHA-256 both collide (with byte verification on, members also compare literally), and every removal re-checks the source first — trash and delete skip a file that changed since the scan with a named reason; a move re-verifies and moves the file's CURRENT bytes (a fresh size + SHA-256 in the manifest). The disposition ladder table covers all three dispositions — move (recoverable, .recovery manifest), trash and delete (both plainly labeled NOT recoverable, with delete requiring the typed DELETE gate) — each with a dry-run toggle and a live cancel, and there is no synthetic data path: every record comes from a granted root.
 ```
 
 {guilabel} Why a duplicate claim is trustworthy, and how the app refuses unsafe actions.
@@ -11,7 +11,7 @@ This page explains why a duplicate claim is trustworthy and how the app refuses 
 
 A file pair is only reported as a duplicate after bytes agree: size equality (Stage 1) is treated as a hint, never proof; the quick checksum (Stage 2 — a size-salted sample of the head, middle and tail 64 KB bands) and the confirming full SHA-256 (Stage 3) must both collide; and with byte verification on, members are compared literally (Stage 4). Cryptographic collisions are not a practical concern — the literal stage exists because some workflows want the strongest possible guarantee before deletion.
 
-The dispositions verify the source before acting: every removal re-checks the file against the recorded digest, and a file that changed since the scan is skipped with a named reason instead of moved, trashed, or deleted blind.
+The dispositions inspect the source before acting: trash and delete skip a changed file with a named reason instead of acting blind; a move re-verifies at move time and moves the file's CURRENT bytes — the manifest entry carries the fresh size and a fresh SHA-256, so the recovery contract stays verifiable. A vanished file is skipped (a stale row) and prunes from the results.
 
 ## Non-recoverable actions are labeled
 

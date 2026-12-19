@@ -17,15 +17,13 @@ set -e
 DESKTOP_FILE="/usr/share/applications/dupexam.desktop"
 # The deep-link handler desktop file this script owns.
 LINK_FILE="/usr/share/applications/dupexam-url-handler.desktop"
-# The packaged binary's absolute path (electron-builder deb layout).
-BIN_PATH="/opt/DupeXam/dupexam"
 
 # Only proceed when the app's desktop file exists (paranoid guard - the
 # binary name is stable across releases).
 if [ -f "$DESKTOP_FILE" ]; then
   # Extract the Exec line the builder wrote, then reuse it for the URL
   # handler entry so launcher flags stay consistent.
-  EXEC_LINE=$(grep -m1 '^Exec=' "$DESKTOP_FILE" | sed 's/^Exec=//')
+  EXEC_LINE=$(grep -m1 '^Exec=' "$DESKTOP_FILE" | sed 's/^Exec=//') || true
   if [ -n "$EXEC_LINE" ]; then
     cat > "$LINK_FILE" <<DESKTOP
 [Desktop Entry]

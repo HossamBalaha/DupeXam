@@ -13,8 +13,10 @@ const pagesBase = process.env.NEXT_PAGES_BASE ?? process.env.NEXT_PUBLIC_BASE_PA
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  // The agent-rules generation stays off — the build never writes agent rule files into the repository tree.
+  // The agent-rules generation stays off — the build never writes agent scaffolding files into the repository tree (both knobs: the stable agentRules flag and the agentUpgrade reminder writer, which emits its rule file on dev/build runs otherwise).
   agentRules: false,
+  // The upgrade-reminder writer is off too — `next dev` regenerates a root AGENTS.md with upgrade instructions without this (the published repository ships the product, not the working session's scaffolding).
+  experimental: { agentUpgrade: false },
   // The standalone server build (the desktop shell boots .next/standalone/server.js as its child); the Pages build flips it to export through NEXT_OUTPUT.
   output: (process.env.NEXT_OUTPUT as "standalone" | "export" | undefined) ?? "standalone",
   // The Pages deployment: the base path + trailing slashes make the /DupeXam/ subtree self-contained.

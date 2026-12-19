@@ -308,7 +308,13 @@ export class FileCache {
     }
     try {
       const file = await root.Granted.GetFile(rel);
-      // The resolution memo (a null miss is cached alongside the hits — the four stages share one negative answer within the TTL).
+      if (!file) {
+        // The null-miss stamp on the RESOLUTION path (GetFile never throws — it catches internally and returns null, so the catch below never fires and the negative TTL was dead code; a vanished candidate stops re-walking its directory chain in every stage).
+        this.map.set(identity, null);
+        this.nullAt.set(identity, Date.now());
+        return null;
+      }
+      // The resolution memo (a hit clears the null stamp).
       this.map.set(identity, file);
       this.nullAt.delete(identity);
       return file;
@@ -361,6 +367,8 @@ interface PendingJob {
   started: boolean;
   /** The requeue count (a displaced job retries once). */
   requeues: number;
+  /** The GPU-fallback requeue count (a quick job that FAILED on the GPU lane gets one CPU retry — a separate budget from the displacement requeue, so a failing accelerator never consumes the poison-job cap). */
+  gpuFallbacks: number;
   /** The serialized payload (a requeue re-posts the SAME job; the File handles survive the lane's death — only the lane's partial digest dies with it). */
   payload: Omit<HashJob, "Id">;
 }
@@ -377,6 +385,12 @@ export class HashPool {
   private gpuSlot = -1;
   // The GPU status callback (the runner wires it to the live-stats store so the footer chip names the accelerator the moment the handshake lands; the second argument is false when the probe FAILED — the chip then names the fallback reason instead of a card).
   OnGpuStatus: ((label: string, engaged: boolean) => void) | null = null;
+  // The probe-restart callback (a GPU-lane crash respawn re-arms the Ready handshake — the runner re-bases the probing row's elapsed counter so "Ns of 12s" measures THIS boot's own budget. Without the re-base, a respawned lane read "23s of 12s": two consecutive boots' budgets displayed as one overrun — the row looked broken while the lane was honestly on its second attempt).
+  OnGpuProbeRestart: (() => void) | null = null;
+  // The GPU handshake watchdog (the pool-side backstop for a worker that wedges BEFORE arming its own 12-second boot deadline — a synchronous stall at import, a driver call that never yields the event loop. The worker posts nothing at all in that state, so the pool fires at 15s, retires the slot and publishes the fallback reason; the probing row can never outlive the budget it names).
+  private gpuHandshakeTimer: ReturnType<typeof setTimeout> | null = null;
+  // The GPU lane's CONSECUTIVE quick-job failures (a dispatch that handshakes and then dies on every batch — a broken driver, a device reset): three in a row retires the lane for the rest of the scan and the CPU lanes carry everything. A success resets the run, so one transient batch failure only costs its own jobs.
+  private gpuConsecutiveFailures = 0;
   // The GPU-ready flag: quick jobs route to the GPU lane ONLY after its Ready handshake (a dead adapter never receives work; the CPU lanes carry everything until then).
   private gpuReady = false;
   // The count of jobs actually dispatched to the GPU lane this pool's lifetime (a pool lives one scan): the scan runner reads it after the quick stage to publish the HONEST accelerator state — an engaged adapter that served zero jobs because the persistent digest cache answered every quick checksum names that, instead of the row silently reading as "the accelerator vanished after the first scan".
@@ -394,10 +408,26 @@ export class HashPool {
       } catch {
         // The worker died between creation and adoption — the ordinary crash drain carries it.
       }
+      // The pool-side handshake backstop (cleared the moment GpuReady answers — see the watchdog comment on the field).
+      this.ArmGpuHandshakeWatchdog();
     }
     for (let i = this.lanes.length; i < Math.max(1, size); i += 1) {
       this.lanes.push(this.SpawnLane(i));
     }
+  }
+
+  /** The pool-side GPU handshake watchdog: armed at adoption (and at every crash respawn), cleared the moment GpuReady answers from either outcome. A silent wedge — the worker never posts — retires the lane at 15 seconds and publishes the honest reason, so the probing row and the scan can never wait on a handshake that will never arrive. */
+  private ArmGpuHandshakeWatchdog(): void {
+    if (this.gpuHandshakeTimer) {
+      clearTimeout(this.gpuHandshakeTimer);
+    }
+    this.gpuHandshakeTimer = setTimeout(() => {
+      this.gpuHandshakeTimer = null;
+      if (this.gpuSlot < 0) {
+        return;
+      }
+      this.RetireGpuLane("the GPU lane's Ready handshake never answered within 15 seconds — a wedged driver; the CPU lanes carry the scan");
+    }, 15000);
   }
 
   /** Adopt an externally created worker into one lane slot (the GPU lane path — the crash/timeout drains are wired exactly like a spawned lane). */
@@ -457,35 +487,51 @@ export class HashPool {
     return idle;
   }
 
-  /** Resize the live lane count (the auto governor's lever). Growing fills retired slots (and appends new ones when none are retired); shrinking reclaims only IDLE lanes — a lane chewing a digest is left alone, and the unmet remainder parks in resizeTarget so the reclaim retries as lanes free up. Slot indices are stable, so no pending reference ever moves. */
+  /** The live CPU lane count (the governor's own figure — the GPU accelerator lane NEVER counts toward it: a target of 1 CPU lane plus an attached accelerator must keep the CPU lane, not reclaim it because "LiveSize already equals the target". The accelerator lane is a routing SPECIALIST for one job kind, never a substitute for the ordinary lanes — counting it toward the CPU target armed the pool to GPU-only, and a later accelerator retirement left ZERO live lanes and deadlocked the scan). */
+  get CpuLiveSize(): number {
+    return this.lanes.filter((lane, laneIndex) => lane !== null && laneIndex !== this.gpuSlot).length;
+  }
+
+  /** Resize the live CPU lane count (the auto governor's lever). Growing fills retired slots (and appends new ones when none are retired); shrinking reclaims only IDLE CPU lanes — a lane chewing a digest is left alone, and the unmet remainder parks in resizeTarget so the reclaim retries as lanes free up. Slot indices are stable, so no pending reference ever moves. */
   Resize(target: number): void {
     this.resizeTarget = Math.max(1, Math.min(MAX_WORKER_LANES, Math.floor(target)));
     this.ReconcileLanes();
   }
 
-  /** Apply the parked resizeTarget against the current busy/idle lane state (called by Resize and again after every job completion, where a busy lane may have just gone idle). */
+  /** Apply the parked resizeTarget against the current busy/idle lane state (called by Resize and again after every job completion, where a busy lane may have just gone idle). The GPU accelerator lane is exempt from both directions: it never counts toward the CPU target and it is never reclaimed by the governor. */
   private ReconcileLanes(): void {
     const target = this.resizeTarget;
     if (target === null) {
       return;
     }
-    // The live-lane roster (the GPU lane counts toward the target).
-    const live = this.LiveSize;
-    if (live < target) {
+    // The live CPU-lane roster (the accelerator lane excluded).
+    const cpuLive = this.CpuLiveSize;
+    if (cpuLive < target) {
       // The grow: refill retired slots first (cheap — no array growth), then append.
-      for (let lane = 0; lane < this.lanes.length && this.LiveSize < target; lane += 1) {
+      // The guarded grow (a refused worker construction once threw out through the governor's interval callback as an uncaught exception — the sibling spawn sites guard the same failure).
+      for (let lane = 0; lane < this.lanes.length && this.CpuLiveSize < target; lane += 1) {
         if (this.lanes[lane] === null && lane !== this.gpuSlot) {
-          this.lanes[lane] = this.SpawnLane(lane);
+          try {
+            this.lanes[lane] = this.SpawnLane(lane);
+          } catch {
+            break;
+          }
         }
       }
-      while (this.LiveSize < target) {
-        this.lanes.push(this.SpawnLane(this.lanes.length));
+      while (this.CpuLiveSize < target) {
+        try {
+          this.lanes.push(this.SpawnLane(this.lanes.length));
+        } catch {
+          break;
+        }
       }
       return;
     }
-    if (live > target) {
-      // The shrink: reclaim IDLE lanes only (busy lanes keep their jobs; the deferred target retries as they finish). The GPU lane is never reclaimed — it is the whole accelerator path.
-      for (let lane = this.lanes.length - 1; lane >= 0 && this.LiveSize > target; lane -= 1) {
+    if (cpuLive > target) {
+      // The shrink: reclaim IDLE CPU lanes only (busy lanes keep their jobs; the deferred target retries as they finish). The GPU lane is never reclaimed — it is the whole accelerator path.
+      // The sweep aggregates its log line (a bulk reclaim fired one log entry per lane — 18 lines inside one millisecond read as an error cascade while it was one idle sweep).
+      let reclaimedThisSweep = 0;
+      for (let lane = this.lanes.length - 1; lane >= 0 && this.CpuLiveSize > target; lane -= 1) {
         if (lane === this.gpuSlot || !this.LaneIsIdle(lane)) {
           continue;
         }
@@ -501,7 +547,12 @@ export class HashPool {
           }
         }
         this.lanes[lane] = null;
-        Logger.Info("The auto governor reclaimed an idle hash lane", `${this.LiveSize} lanes live`);
+        reclaimedThisSweep += 1;
+      }
+      if (reclaimedThisSweep === 1) {
+        Logger.Info("The auto governor reclaimed an idle hash lane", `${this.CpuLiveSize} CPU lanes live`);
+      } else if (reclaimedThisSweep > 1) {
+        Logger.Info(`The auto governor reclaimed ${reclaimedThisSweep} idle hash lanes in one sweep`, `${this.CpuLiveSize} CPU lanes live`);
       }
     }
   }
@@ -518,22 +569,47 @@ export class HashPool {
     return worker;
   }
 
-  /** The least-loaded lane: fewest pending jobs, ties broken by the fewest queued bytes (a giant digest parked on one lane must not keep attracting work) and then by a rotating cursor (fair spread of small jobs across otherwise-equal lanes). Retired (null) slots are skipped. */
-  private PickLane(): number {
+  /** Spawn one fresh CPU lane into the first retired slot (or append one) — the zero-lane self-heal a Run() with no dispatchable lane triggers, so an armed-governor shrink followed by an accelerator retirement can never leave the pool with work and no lanes. Returns the new lane's index, or -1 when even a fresh spawn fails. */
+  private SelfHealLane(): number {
+    // The first retired slot (a mid-scan crash may have left nulls early in the array).
+    const slot = this.lanes.findIndex((lane) => lane === null);
+    try {
+      const spawned = this.SpawnLane(slot >= 0 ? slot : this.lanes.length);
+      if (slot >= 0) {
+        this.lanes[slot] = spawned;
+        return slot;
+      }
+      this.lanes.push(spawned);
+      return this.lanes.length - 1;
+    } catch {
+      return -1;
+    }
+  }
+
+  /** The least-loaded lane: fewest pending jobs, ties broken by the fewest queued bytes (a giant digest parked on one lane must not keep attracting work) and then by a rotating cursor (fair spread of small jobs across otherwise-equal lanes). Retired (null) slots are skipped, and one lane may be EXCLUDED (the GPU-failure fallback refuses to re-dispatch onto the same accelerator that just failed the job). The GPU lane is NEVER a candidate here: LaneForJob routes ONLY Quick+SHA-256 jobs onto it, so a Fast/Full/Verify job landing on the accelerator lane was rejected by the GPU worker outright ("the GPU lane only serves SHA-256 quick jobs"), burned its one-shot CPU retry, counted toward the accelerator's consecutive-failure budget and — three mis-routed jobs deep — retired the accelerator for the whole scan under the false reason "the GPU accelerator failed 3 quick jobs in a row". */
+  private PickLane(excludeLane: number | null = null): number {
     // The best lane so far.
     let best = -1;
     // The best lane's load (job count, then queued bytes, then cursor distance).
     let bestJobs = Number.POSITIVE_INFINITY;
     let bestBytes = Number.POSITIVE_INFINITY;
     let bestCursor = Number.POSITIVE_INFINITY;
-    // The live rotation length (the cursor wraps over LIVE lanes only, so a retired slot never stalls the pick).
-    const liveCount = this.LiveSize;
+    // The live rotation length (the cursor wraps over candidate CPU lanes only — the GPU lane is never a PickLane candidate, so counting it stretched the rotation and the cursor could park on a slot no pick ever reads).
+    const liveCount = Math.max(1, this.CpuLiveSize);
     // The rotating cursor (fairness among idle lanes).
     this.cursor = (this.cursor + 1) % Math.max(1, liveCount);
     // The live-position counter (the cursor distance is measured over live lanes, not raw slots).
     let livePosition = -1;
     for (let lane = 0; lane < this.lanes.length; lane += 1) {
       if (!this.lanes[lane]) {
+        continue;
+      }
+      // The accelerator exclusion (the GPU lane serves Quick+SHA-256 jobs ONLY — LaneForJob's own routing; every other job must stay on a CPU lane or the GPU worker rejects it and the accelerator's failure budget burns on a mis-route).
+      if (lane === this.gpuSlot) {
+        continue;
+      }
+      // The exclusion gate (the GPU-failure fallback never re-dispatches onto the lane that just failed the job).
+      if (excludeLane !== null && lane === excludeLane) {
         continue;
       }
       livePosition += 1;
@@ -591,6 +667,11 @@ export class HashPool {
       if (lane !== this.gpuSlot) {
         return;
       }
+      // The handshake answered — the pool-side backstop stands down (whichever way the boot settled).
+      if (this.gpuHandshakeTimer) {
+        clearTimeout(this.gpuHandshakeTimer);
+        this.gpuHandshakeTimer = null;
+      }
       if (ready.Ok) {
         this.gpuReady = true;
         this.OnGpuStatus?.(ready.Label, true);
@@ -630,6 +711,19 @@ export class HashPool {
     const done = message as HashResult;
     const entry = this.pending.get(done.Id);
     if (entry) {
+      // The GPU-lane failure fallback: a quick job that settled as a FAILURE on the accelerator lane re-dispatches onto a CPU lane (one retry per job) — a broken driver used to kill EVERY quick checksum it touched, the digest landed as null, the quick buckets keyed those files under their unique per-path fallback, and the scan finished "successfully" with ZERO duplicate groups (the "no duplicates found on a copied folder" report). The CPU lanes carry the retried digest; three consecutive GPU failures retire the lane outright (the failed job moves off the accelerator slot FIRST so the retire path's displaced-job requeue never double-dispatches it).
+      if (entry.lane === this.gpuSlot && !done.Ok) {
+        this.gpuConsecutiveFailures += 1;
+        this.RedispatchFailedGpuJob(done.Id, entry);
+        if (this.gpuConsecutiveFailures >= 3) {
+          this.RetireGpuLane("the GPU accelerator failed 3 quick jobs in a row — the CPU lanes carry the rest of the scan");
+        }
+        return;
+      }
+      // A GPU-lane success resets the consecutive-failure run (a transient batch failure only costs its own jobs).
+      if (entry.lane === this.gpuSlot && done.Ok) {
+        this.gpuConsecutiveFailures = 0;
+      }
       this.pending.delete(done.Id);
       if (entry.timer) {
         clearTimeout(entry.timer);
@@ -685,10 +779,18 @@ export class HashPool {
           // The lane is already dead — the replacement below is all that matters.
         }
       }
-      this.lanes[lane] = lane === this.gpuSlot ? this.AdoptGpuLane(lane) : this.SpawnLane(lane);
-      // A respawned GPU lane re-arms its Ready handshake before it can serve jobs: the replacement's adapter probe is async, and a booting worker's Flush fails every staged job wholesale. The CPU lanes carry the quick jobs until the fresh GpuReady handshake lands (the router above reads gpuReady, which the handshake re-sets).
+      // The guarded respawn: a spawn failure (a script fetch refusal, a worker-count limit) must retire the slot and still run the displaced-jobs requeue below — an UNGUARDED throw here skipped the requeue, so every pending job on the lane never settled and the stage hung forever (SelfHealLane carries the same guard).
+      try {
+        this.lanes[lane] = lane === this.gpuSlot ? this.AdoptGpuLane(lane) : this.SpawnLane(lane);
+      } catch (spawnError) {
+        this.lanes[lane] = null;
+        Logger.Warn("The hash lane could not be respawned; its jobs were requeued onto the other lanes", `lane ${lane}: ${String((spawnError as Error)?.message ?? spawnError)}`);
+      }
+      // A respawned GPU lane re-arms its Ready handshake before it can serve jobs: the replacement's adapter probe is async, and a booting worker's Flush fails every staged job wholesale. The CPU lanes carry the quick jobs until the fresh GpuReady handshake lands (the router above reads gpuReady, which the handshake re-sets). The fresh boot also re-arms the pool-side handshake watchdog and re-bases the probing row's counter — the replacement gets its OWN budget, honestly displayed.
       if (lane === this.gpuSlot) {
         this.gpuReady = false;
+        this.ArmGpuHandshakeWatchdog();
+        this.OnGpuProbeRestart?.();
       }
       Logger.Warn("The hash lane was terminated and respawned; its jobs were requeued", `lane ${lane}`);
     }
@@ -755,6 +857,82 @@ export class HashPool {
     this.RespawnLane(lane);
   }
 
+  /** Re-dispatch one FAILED GPU-lane quick job onto a CPU lane (one retry per job — the digest the accelerator could not produce must still exist or the file can never group). A second failure settles honestly as a failed digest (the stage's failure report names the path). */
+  private RedispatchFailedGpuJob(id: number, entry: PendingJob): void {
+    // The retry budget (one CPU fallback per job — a poison job settles as a failure instead of looping between lanes).
+    if (entry.gpuFallbacks >= 1 || entry.requeues > JOB_MAX_REQUEUES) {
+      this.pending.delete(id);
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+      }
+      entry.resolve({ Ok: false, Result: entry.payload ? "the GPU lane failed the job and the CPU retry budget was spent" : null });
+      return;
+    }
+    // The CPU lane pick (the failed accelerator lane is excluded — never re-dispatch onto the lane that just failed).
+    const lane = this.PickLane(entry.lane);
+    if (lane < 0 || !this.lanes[lane]) {
+      this.pending.delete(id);
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+      }
+      entry.resolve({ Ok: false, Result: null });
+      return;
+    }
+    // The re-dispatch bookkeeping (the same job id, a fresh lane, the silence floor re-armed).
+    entry.gpuFallbacks += 1;
+    entry.lane = lane;
+    entry.started = false;
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+    }
+    entry.timer = setTimeout(() => this.OnJobTimeout(id), LANE_SILENCE_MS);
+    try {
+      this.lanes[lane].postMessage({ Id: id, ...entry.payload });
+    } catch {
+      // The structured-clone failure (a detached File) settles the job as failed.
+      this.pending.delete(id);
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+      }
+      entry.resolve({ Ok: false, Result: null });
+    }
+  }
+
+  /** Retire the GPU lane mid-scan (a consecutive run of failed quick dispatches — the accelerator handshook but its batches die): the lane releases through the discard path (the device is destroyed first; a later scan may probe fresh), the routing flips off, and the honest fallback reason publishes so the scan card and the log name WHY the CPU lanes carry the scan. */
+  private RetireGpuLane(reason: string): void {
+    // The idempotence guard (a second failure on an already-retired slot does nothing).
+    if (this.gpuSlot < 0) {
+      return;
+    }
+    // The backstop stands down — the lane it was watching is retiring now.
+    if (this.gpuHandshakeTimer) {
+      clearTimeout(this.gpuHandshakeTimer);
+      this.gpuHandshakeTimer = null;
+    }
+    const worker = this.lanes[this.gpuSlot];
+    const slot = this.gpuSlot;
+    if (worker) {
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      worker.onmessage = null;
+      ReleaseGpuWorker(worker, "discard");
+    }
+    this.lanes[slot] = null;
+    this.gpuSlot = -1;
+    this.gpuReady = false;
+    this.gpuConsecutiveFailures = 0;
+    // The displaced jobs: anything still queued or staged on the retired lane re-dispatches onto the CPU lanes NOW (the worker's delayed terminate strands its staged batch — waiting out the 8-minute silence floor for jobs whose lane is provably gone would be the slow path).
+    const displaced: number[] = [];
+    this.pending.forEach((held, heldId) => {
+      if (held.lane === slot) {
+        displaced.push(heldId);
+      }
+    });
+    displaced.forEach((heldId) => this.RequeueJob(heldId));
+    Logger.Warn("The GPU accelerator was retired mid-scan", `${reason} — the CPU worker lanes carry the rest of the scan`);
+    this.OnGpuStatus?.(reason, false);
+  }
+
   /** Run one job (the least-loaded lane — or the GPU lane for SHA-256 quick jobs when one is attached). */
   Run(payload: Omit<HashJob, "Id">): Promise<HashOutcome> {
     // The job id.
@@ -769,11 +947,37 @@ export class HashPool {
       }
       // The worker lanes die on shutdown — a Run after Shutdown resolves as failure.
       if (lane < 0 || !this.lanes[lane]) {
-        resolve({ Ok: false, Result: null });
+        // The shutdown guard (an emptied lanes array means the pool is dead — resolve as failure).
+        if (this.lanes.length === 0) {
+          resolve({ Ok: false, Result: null });
+          return;
+        }
+        // The zero-lane self-heal: a live pool with NO dispatchable lane (an armed-governor shrink that met its target inside the accelerator lane, then the accelerator retired) spawns one fresh lane instead of resolving every job as a failure — the pool must never deadlock with work waiting.
+        const healed = this.SelfHealLane();
+        if (healed < 0) {
+          resolve({ Ok: false, Result: null });
+          return;
+        }
+        const entry: PendingJob = { resolve, timer: null, lane: healed, started: false, requeues: 0, gpuFallbacks: 0, payload };
+        this.pending.set(id, entry);
+        entry.timer = setTimeout(() => this.OnJobTimeout(id), LANE_SILENCE_MS);
+        try {
+          const healedLane = this.lanes[healed];
+          if (!healedLane) {
+            throw new Error("the self-healed lane vanished before its dispatch");
+          }
+          healedLane.postMessage({ Id: id, ...payload });
+        } catch {
+          if (entry.timer) {
+            clearTimeout(entry.timer);
+          }
+          this.pending.delete(id);
+          resolve({ Ok: false, Result: null });
+        }
         return;
       }
       // The pending entry (NO dispatch-time wall clock: a queued job's watchdog is the whole-lane silence floor, re-armed by every message the lane posts — a job can wait behind a multi-GB digest for as long as that digest keeps making progress).
-      const entry: PendingJob = { resolve, timer: null, lane, started: false, requeues: 0, payload };
+      const entry: PendingJob = { resolve, timer: null, lane, started: false, requeues: 0, gpuFallbacks: 0, payload };
       this.pending.set(id, entry);
       entry.timer = setTimeout(() => this.OnJobTimeout(id), LANE_SILENCE_MS);
       try {
@@ -791,6 +995,11 @@ export class HashPool {
 
   /** Terminate every lane. The GPU lane goes through the GPU release path: the healthy SINGLETON is PARKED (its handlers detach, the worker stays warm) so the next scan's pool re-adopts it and replays the cached handshake with zero probe latency — the CPU lanes and any non-singleton GPU worker terminate outright, their devices destroyed first. */
   Shutdown(): void {
+    // The pool is going away — the handshake backstop stands down with it.
+    if (this.gpuHandshakeTimer) {
+      clearTimeout(this.gpuHandshakeTimer);
+      this.gpuHandshakeTimer = null;
+    }
     // The worker teardown (retired slots are already null — only live lanes tear down).
     this.lanes.forEach((lane, laneIndex) => {
       if (!lane) {
@@ -871,7 +1080,8 @@ export class StageContext {
     if (throughput <= 0) {
       return;
     }
-    const live = this.Pool.LiveSize;
+    // The governor sizes CPU LANES (the accelerator lane is a routing specialist, not a worker the ramp manages).
+    const live = this.Pool.CpuLiveSize;
     const cores = typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
     const ceiling = Math.min(MAX_WORKER_LANES, Math.max(2, cores * 2));
     if (this.lastThroughput < 0) {
@@ -937,8 +1147,8 @@ export const HashPipeline = {
     return buckets;
   },
 
-  /** Stage 2: quick-hash every candidate (largest first — progress on the heavy items sooner), with the cross-root digest memo and the optional pause hook. */
-  async StageQuick(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, algo: QuickAlgo = "sha256", isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<boolean> {
+  /** Stage 2: quick-hash every candidate (largest first — progress on the heavy items sooner), with the cross-root digest memo and the optional pause hook. Returns the settle (Ok false only on a catastrophic abort) and the FAILED digest count — the runner's completion contract reads it so a scan whose digests died never reports a calm "no duplicates found". */
+  async StageQuick(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, algo: QuickAlgo = "sha256", isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<{ Ok: boolean; Failed: number }> {
     try {
       // The largest-first ordering (the heavy hashes surface progress sooner; the memo dedupes same-content candidates).
       const ordered = [...candidates].sort((a, b) => files[b].Size - files[a].Size || a - b);
@@ -975,21 +1185,21 @@ export const HashPipeline = {
         progress(done, candidates.length, bytesDone);
       };
       // The lane pool (pause-aware between lanes; clamped to the worker count — no queue pile-up on small pools).
-      // The dynamic width (the auto governor ramps the live lane count mid-stage — the runner reads the CURRENT figure each launch).
-      await RunBounded(ordered, () => Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size), run, shouldAbort, isPaused, onWait);
+      // The dynamic width (the auto governor ramps the live lane count mid-stage — the runner reads the CURRENT figure each launch; the floor of 1 keeps a degenerate live figure from zeroing the width and deadlocking the stage).
+      await RunBounded(ordered, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait);
       // The failure report (NEVER after an abort — the cancel's hard pool kill settles the in-flight lanes as failures by design; reporting them as scan issues floods the operations log with paths the user cancelled on purpose).
       if (!shouldAbort()) {
         HashPipeline.ReportHashFailures("quick", failedPaths);
       }
-      return true;
+      return { Ok: true, Failed: failedPaths.length };
     } catch (error) {
       HashPipeline.ReportHashFailures("quick", [`the stage aborted: ${String((error as Error)?.message ?? error)}`]);
-      return false;
+      return { Ok: false, Failed: 0 };
     }
   },
 
-  /** Stage 3: the fast intermediate — the full-file xxHash64 over every quick-colliding candidate; only xxHash64-identical sets reach the confirming SHA-256 (huge trees skip most of the expensive pass). */
-  async StageFast(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<boolean> {
+  /** Stage 3: the fast intermediate — the full-file xxHash64 over every quick-colliding candidate; only xxHash64-identical sets reach the confirming SHA-256 (huge trees skip most of the expensive pass). Returns the settle + the failed digest count (the same contract StageQuick carries). */
+  async StageFast(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<{ Ok: boolean; Failed: number }> {
     try {
       let done = 0;
       const failedPaths: string[] = [];
@@ -1022,21 +1232,21 @@ export const HashPipeline = {
         done += 1;
         progress(done, candidates.length, bytesDone);
       };
-      // The lane pool (clamped to the worker count).
-      await RunBounded(candidates, () => Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size), run, shouldAbort, isPaused, onWait);
+      // The lane pool (clamped to the worker count; the same width floor of 1 the quick stage carries).
+      await RunBounded(candidates, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait);
       // The failure report (never after an abort — the same cancel contract the quick stage carries).
       if (!shouldAbort()) {
         HashPipeline.ReportHashFailures("fast", failedPaths);
       }
-      return true;
+      return { Ok: true, Failed: failedPaths.length };
     } catch (error) {
       HashPipeline.ReportHashFailures("fast", [`the stage aborted: ${String((error as Error)?.message ?? error)}`]);
-      return false;
+      return { Ok: false, Failed: 0 };
     }
   },
 
-  /** Stage 4: full-hash the quick-colliding candidates. The unique-size-class skip: a candidate whose size class holds exactly one quick-hash bucket with a differing digest never full-hashes — it cannot have a duplicate. */
-  async StageFull(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, nativeLimit: number, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, fullChunk = 8 * 1024 * 1024, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<boolean> {
+  /** Stage 4: full-hash the quick-colliding candidates. The unique-size-class skip: a candidate whose size class holds exactly one quick-hash bucket with a differing digest never full-hashes — it cannot have a duplicate. Returns the settle + the failed digest count (the same contract the earlier stages carry). */
+  async StageFull(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, nativeLimit: number, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, fullChunk = 8 * 1024 * 1024, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<{ Ok: boolean; Failed: number }> {
     try {
       let done = 0;
       const failedPaths: string[] = [];
@@ -1069,16 +1279,16 @@ export const HashPipeline = {
         done += 1;
         progress(done, candidates.length, bytesDone);
       };
-      // The lane pool (clamped to the worker count — full reads are heavier; pause-aware between lanes).
-      await RunBounded(candidates, () => Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size), run, shouldAbort, isPaused, onWait);
+      // The lane pool (clamped to the worker count — full reads are heavier; pause-aware between lanes; the same width floor of 1).
+      await RunBounded(candidates, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait);
       // The failure report (never after an abort — the cancel's hard pool kill settles the in-flight digests as failures by design; a multi-GB lane the user cancelled mid-hash is not a scan issue).
       if (!shouldAbort()) {
         HashPipeline.ReportHashFailures("full", failedPaths);
       }
-      return true;
+      return { Ok: true, Failed: failedPaths.length };
     } catch (error) {
       HashPipeline.ReportHashFailures("full", [`the stage aborted: ${String((error as Error)?.message ?? error)}`]);
-      return false;
+      return { Ok: false, Failed: 0 };
     }
   },
 
@@ -1088,8 +1298,9 @@ export const HashPipeline = {
       return;
     }
     Logger.Warn(`The ${stage} hash stage failed on ${paths.length} file${paths.length === 1 ? "" : "s"}`, paths.slice(0, 5).join(" | ") + (paths.length > 5 ? " …" : ""));
+    // The audit write is fire-and-forget (a full IndexedDB must never fail the scan stage) — but its OWN rejection is caught too: a bare `void` inside the then() escaped the outer .catch, and a quota error surfaced as an unhandled rejection on the console.
     import("./storage").then(({ RecordOperation }) => {
-      void RecordOperation({ OpId: `SCAN-${stage.toUpperCase()}-${Date.now()}`, Kind: "ScanIssue", CreatedAt: Date.now(), TotalFiles: paths.length, TotalBytes: 0, Succeeded: 0, Failed: paths.length, Destination: `the ${stage} stage (${paths[0]}${paths.length > 1 ? " …" : ""})` });
+      RecordOperation({ OpId: `SCAN-${stage.toUpperCase()}-${Date.now()}`, Kind: "ScanIssue", CreatedAt: Date.now(), TotalFiles: paths.length, TotalBytes: 0, Succeeded: 0, Failed: paths.length, Destination: `the ${stage} stage (${paths[0]}${paths.length > 1 ? " …" : ""})` }).catch(() => undefined);
     }).catch(() => undefined);
   },
 
@@ -1154,8 +1365,8 @@ export const HashPipeline = {
               Logger.Warn("A byte-verification pair could not be verified and stays grouped", `${recordA.Path} vs ${recordB.Path}`);
             }
           }
-          // The pair's read bytes (both members stream through the compare — the vanished-member branch counts what the resolution itself touched).
-          bytesDone += recordA.Size + recordB.Size;
+          // The pair's read bytes (both members stream through the compare — a VANISHED member read nothing, so its size is not counted; the old unconditional add inflated the "bytes read" statistic with phantom reads).
+          bytesDone += (fileA ? recordA.Size : 0) + (fileB ? recordB.Size : 0);
           done += 1;
           progress(done, Math.max(totalPairs, done), bytesDone);
         };

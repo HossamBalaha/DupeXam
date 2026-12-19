@@ -46,7 +46,7 @@ describe("the hash stages' cumulative byte accumulators (the statistics card's B
     const calls: string[] = [];
     const ok = await HashPipeline.StageQuick(files, [0, 1], [], StubContext(), (done, all, bytesDone = 0) => { calls.push(`${done}/${all}/${bytesDone}`); }, () => false, "sha256");
     console.log("QUICKCALLS", JSON.stringify(calls), "ok", ok);
-    expect(ok).toBe(true);
+    expect(ok.Ok).toBe(true);
     expect(calls.length).toBe(2);
     expect(calls[calls.length - 1]).toBe(`2/2/${65536 * 3 + 1000}`);
   });
@@ -54,7 +54,7 @@ describe("the hash stages' cumulative byte accumulators (the statistics card's B
     const files = [Record("b/one.bin", 5000), Record("b/two.bin", 7000)];
     const calls: string[] = [];
     const ok = await HashPipeline.StageFull(files, [0, 1], [], StubContext(), 1024 * 1024, (done, all, bytesDone = 0) => { calls.push(`${done}/${all}/${bytesDone}`); }, () => false, 1024 * 1024);
-    expect(ok).toBe(true);
+    expect(ok.Ok).toBe(true);
     expect(calls.length).toBe(2);
     expect(calls[calls.length - 1]).toBe("2/2/12000");
   });
@@ -140,15 +140,22 @@ describe("the scan-in-flight refusal guard and the recovery restored lock (Creat
   });
   it("refuses a restore once the manifest settled OK (the restored lock)", async () => {
     const { actions, read } = MakeActions();
-    // The manifest already restored fully.
+    // The manifest already restored fully — the numeric flag path (Restored: 1 in the .recovery file, no session flag set: the flag ALONE must lock).
+    Object.assign(read(), { recoveryRestored: false, recoveryManifest: { OperationId: "OP-TEST", Restored: 1, Entries: [], Summary: { TotalFiles: 0, TotalBytes: 0, Succeeded: 0, Failed: 0 } } });
+    await actions.RestoreRecovery(new Map());
+    const flagRefusal = read().toasts.filter((toast) => toast.Title === "Recovery already done");
+    expect(flagRefusal.length).toBe(1);
+    // The session-flag path (the legacy lock — a restore that settled this session).
+    Object.assign(read(), { recoveryManifest: null });
     Object.assign(read(), { recoveryRestored: true });
     await actions.RestoreRecovery(new Map());
     await actions.RestoreRecoveryNative(new Map(), "/dest");
     const after = read();
     // The same burst collapse (one card, Count 2 — both restore paths refused).
-    const refusals = after.toasts.filter((toast) => toast.Title === "Already restored");
+    const refusals = after.toasts.filter((toast) => toast.Title === "Recovery already done");
     expect(refusals.length).toBe(1);
-    expect((refusals[0] as { Count?: number }).Count).toBe(2);
+    // The burst card merged every refusal: the flag-path one + both session-flag ones.
+    expect((refusals[0] as { Count?: number }).Count).toBe(3);
     // The restoreReport stayed null (no restore engine call ran).
     expect(after.restoreReport).toBeNull();
   });

@@ -487,6 +487,8 @@ interface DesktopBridge {
   pathExists(path: string): Promise<{ Ok: boolean; Exists?: boolean; IsDir?: boolean }>;
   /** The byte size of one absolute path (the native restore's already-restored check compares it against the manifest — a mere existence probe accepted ANY file as "already restored"). */
   fileSize(path: string): Promise<{ Ok: boolean; Size?: number }>;
+  /** One file's timestamps (BirthMs is 0 when the platform keeps no birth time — the organizer falls back to the modification time and says so). */
+  fileTimes(path: string): Promise<{ Ok: boolean; BirthMs?: number; MtimeMs?: number }>;
   /** The taskbar-progress report (the live scan ratio, -1 to clear — the window's taskbar button carries the bar). */
   setProgress(ratio: number): Promise<{ Ok: boolean }>;
 }

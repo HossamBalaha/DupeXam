@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-From version bump to tagged archive in five steps: update the version in its five carriers (package.json, src/lib/dupexam/config.ts, CITATION.cff, docs/conf.py, and the service-worker cache name in public/sw.js), write the changelog, run the bun run check gate, tag vX.Y.Z so the Release and Release-desktop workflows publish the delivery archive and the desktop installers with their .sha256 sidecars, then verify the Pages deployment. The page also details the four-stage desktop chain (favicons, build, symlink dereference, electron-builder), the local-vs-CI flag table, the self-verifying ICO generator, and the wine requirement for building the Windows NSIS target on Linux.
+From version bump to tagged archive in five steps: update the version in its five carriers (package.json, src/lib/dupexam/config.ts, CITATION.cff, docs/conf.py, and the service-worker cache name in public/sw.js), write the changelog, run the bun run check gate, tag vX.Y.Z so the Release and Release-desktop workflows publish the delivery archive and the desktop installers with their .sha256 sidecars, then verify the Pages deployment. The page also details the desktop chain (the committed icon suite, build, symlink dereference, electron-builder — `bun run desktop:build`, no Python needed), the local-vs-CI flag table, the self-verifying ICO generator (`bun run icons`, only when the logo changes), and the wine requirement for building the Windows NSIS target on Linux.
 ```
 
 {guilabel} From version bump to tagged archive.
@@ -28,6 +28,24 @@ sequenceDiagram
   R->>R: create the DRAFT release
   R->>D: dispatch (the draft exists first)
   D->>D: build the matrix<br/>(win · linux · macos)
+  D->>D: attach binaries + feeds +<br/>.sha256 checksums
+  D->>R: publish — the draft flips only<br/>after every platform attached
+```
+
+
+```{mermaid}
+sequenceDiagram
+  participant Dev as The maintainer
+  participant CI as CI (every push)
+  participant R as Release (the tag)
+  participant D as Release desktop (the matrix)
+  Dev->>CI: push — the gates run
+  CI->>CI: lint · typecheck · tests · build ·<br/>the HTTP-200 smoke on :3458
+  Dev->>R: tag vX.Y.Z
+  R->>R: verify → build → the delivery archive
+  R->>R: create the DRAFT release
+  R->>D: dispatch (the draft exists first)
+  D->>D: build the matrix<br/>(win · linux · macos)
   D->>D: attach binaries + feeds +<br/>checksums-<platform>.txt
   D->>R: publish — the draft flips only<br/>after every platform attached
 ```
@@ -38,10 +56,11 @@ sequenceDiagram
 The desktop runners build through the same four-stage chain a local build uses — the icons are committed to `public/`, so the icon stage only reruns when the logo itself changes:
 
 ```bash
-python scripts/gen-favicons.py   # favicon.ico · icon.ico · splash-logo.png (from public/logo.svg)
-bun run build                    # the production build + .next/standalone/
-bun scripts/dereference-standalone.js   # every standalone symlink → a real copy (asar-safe)
-bunx electron-builder --win --publish never  # dist-desktop/: the Portable.exe + Setup.exe pair
+bun run desktop:build            # = the three stages below, in order (no Python needed)
+#   bun run build                     → the production build + .next/standalone/
+#   bun scripts/dereference-standalone.js → every standalone symlink → a real copy (asar-safe)
+#   bunx electron-builder --win --publish never → dist-desktop/: the Portable.exe + Setup.exe pair
+bun run icons                    # OPTIONAL — only when the logo changes: favicon.ico · icon.ico · splash-logo.png (from public/logo.svg); the committed suite is the packaging source of truth
 ```
 
 | Local flag | CI flag | Meaning |

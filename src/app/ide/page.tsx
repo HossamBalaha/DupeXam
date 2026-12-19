@@ -1,14 +1,14 @@
 "use client";
 
-/** The IDE shell — the IDE architecture restyled for DupeXam: a Radix menubar, a resizable left sidebar (scan roots and criteria), the center workspace (Scan / Results tabs), a bottom output panel (Log / Operations), a status bar, the command palette, the settings dialog, the merged auxiliary modals and the disposition wizards. The shell owns no domain logic — everything lives in ide-state. */
+/** The IDE shell — the IDE architecture restyled for DupeXam: a Radix menubar, a resizable left sidebar (scan roots and criteria), the center workspace (the Scan / Results tabs plus the closable Smart Organizer and cluster-preview tabs), a bottom output panel (Log / Operations), a status bar, the command palette, the settings dialog, the merged auxiliary modals and the disposition wizards. The shell owns no domain logic — everything lives in ide-state. */
 import * as React from "react";
-import { ListTree, Table2, ScanSearch, X, CheckSquare, ArrowDownUp, Eraser, ClipboardCopy, Command, Settings, FolderPlus, CircleCheck, CircleStop, LogOut } from "lucide-react";
+import { ListTree, Table2, ScanSearch, X, CheckSquare, ArrowDownUp, Eraser, ClipboardCopy, Command, Settings, FolderPlus, CircleCheck, CircleStop, LogOut, Boxes, FolderTree } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { IdeProvider, useIde, IsScanning } from "@/components/dupexam/ide-state";
 import { DupexamMenuBar } from "@/components/dupexam/menu-bar";
 import { StatusFooter } from "@/components/dupexam/status-footer";
-import { ScanView, ScanSurface, GrantDrop } from "@/components/dupexam/scan-view";
+import { ScanView, ScanSurface, GrantDrop, ScanProgressMirror } from "@/components/dupexam/scan-view";
 import { ResultsView } from "@/components/dupexam/results-view";
 import { LogView } from "@/components/dupexam/panels";
 import { OperationsDialogBody } from "@/components/dupexam/dialogs";
@@ -19,6 +19,7 @@ import { AboutDialog, AuxDialogs, ShortcutsDialog, SupportDialog, ToastStack, Wi
 import { AppWizard } from "@/components/dupexam/app-wizard";
 import { GuidedTour } from "@/components/dupexam/guided-tour";
 import { WorkspaceWelcome } from "@/components/dupexam/workspace-welcome";
+import { OrganizerTabBody, OrganizerPreviewTabBody } from "@/components/dupexam/organizer-dialog";
 import { LAYOUT_KEYS, TOUR_SEEN_KEY } from "@/lib/dupexam/config";
 import { useLiveScanStats } from "@/lib/dupexam/scan-stats";
 import { FormatBytes, FormatDurationMs } from "@/lib/dupexam/utils";
@@ -29,6 +30,22 @@ interface LayoutSnapshot {
   bottomHeight: number;
   tab: "scan" | "results";
   bottomOpen: boolean;
+}
+
+/** The narrow-viewport breakpoint: below this width the sidebar renders as an overlay drawer (a fixed 300-380px sidebar beside a ~375px viewport leaves the workspace nothing — the drawer covers the workspace while open instead of squeezing it). */
+const NARROW_VIEWPORT_PX = 768;
+
+/** The narrow-viewport probe hook (SSR-safe: false on the server, the listener keeps it live). */
+function UseNarrowViewport(): boolean {
+  const [narrow, setNarrow] = React.useState(false);
+  React.useEffect(() => {
+    const query = window.matchMedia(`(max-width: ${NARROW_VIEWPORT_PX}px)`);
+    const apply = () => setNarrow(query.matches);
+    apply();
+    query.addEventListener("change", apply);
+    return () => query.removeEventListener("change", apply);
+  }, []);
+  return narrow;
 }
 
 /** The layout defaults (the sidebar tightened back to a compact 380 so the workspace center keeps its room — the criteria rows still fit: the size/unit field pair, the picker fields and the preset row each hold one line, and the resize gutter stays for anything finer; the minimum keeps the criteria rows from colliding even at 130% text scale; the maximum leaves resize headroom above the default). */
@@ -85,7 +102,7 @@ function BootSkeleton() {
   return (
     <div className="flex h-full min-h-0" role="status" aria-label="Loading the workspace">
       {/* The sidebar-shaped column (the width matches the restored default so the skeleton never shifts the layout when the real shell lands). */}
-      <div className="flex w-[380px] shrink-0 flex-col gap-3 border-r p-3">
+      <div className="flex w-full shrink-0 flex-col gap-3 border-r p-3 md:w-[380px]">
         <div className="dupexam-skeleton h-8" />
         <div className="dupexam-skeleton h-20" />
         <div className="dupexam-skeleton h-40" />
@@ -116,7 +133,7 @@ function LivePhaseLabel() {
 /** The clean-scan summary rows (ONE source — the read-only card, the Show dialog and the Copy text all derive from it, so the three surfaces can never disagree). Each row reads the SETTLED state: the ide store's completion snapshot (files, roots, criteria) plus the live-stats store's final figures (bytes read, digests, GPU jobs, cache hits, duration) — read-only by construction, no control touches it. */
 function BuildScanSummaryRows(ide: ReturnType<typeof useIde>, live: ReturnType<typeof useLiveScanStats>): { label: string; value: string }[] {
   // The duration (started→now of the settled scan; the completion snapshot left the final wall time on the store).
-  const durationMs = live.StartedAt > 0 ? Math.max(0, Date.now() - live.StartedAt) : 0;
+  const durationMs = live.StartedAt > 0 ? Math.max(0, (live.Phase === "done" || live.Phase === "cancelled" || live.Phase === "error" ? Math.max(live.StartedAt, live.StageStartedAt || live.StartedAt) : Date.now()) - live.StartedAt) : 0;
   return [
     { label: "Files scanned", value: ide.files.length.toLocaleString() },
     { label: "Bytes scanned", value: FormatBytes(live.BytesSeen > 0 ? live.BytesSeen : ide.files.reduce((acc, file) => acc + file.Size, 0)) },
@@ -232,6 +249,8 @@ function IdeShell() {
   const [dropActive, setDropActive] = React.useState(false);
   // The layout state (defaults first — the persisted geometry lands through the effect below, never through the state initializer: the initializer ran ReadLayout during the HYDRATION render and React flagged the mismatched inline style whenever the persisted sizes differed from the server defaults).
   const [layout, setLayout] = React.useState<LayoutSnapshot>(() => ({ ...LAYOUT_DEFAULTS }));
+  // The narrow-viewport drawer mode probe.
+  const narrowViewport = UseNarrowViewport();
   // The bottom panel tab (local — the panel owns its tab).
   const [bottomTab, setBottomTab] = React.useState<"log" | "operations">("log");
   // The layout-write failure surfacer.
@@ -362,8 +381,8 @@ function IdeShell() {
         return;
       }
       const inTextEntry = (event.target as HTMLElement)?.tagName === "INPUT" || (event.target as HTMLElement)?.tagName === "TEXTAREA" || (event.target as HTMLElement)?.isContentEditable;
-      // The overlay gate (the app chord stays inert behind the settings dialog, the wizards, the palette, the tour OR the modal-host's own confirmation — the data attribute the dialog host sets).
-      const overlayOpen = ide.paletteOpen || ide.settingsOpen || ide.aux !== null || ide.wizard !== null || ide.appWizardOpen || ide.tourOpen || document.documentElement.dataset.modalOpen === "1";
+      // The overlay gate (the app chord stays inert behind the settings dialog, the wizards, the palette, the tour, the modal-host's own confirmation — the data attribute the dialog host sets — AND any open Radix menu: a chord once ran Select-all behind a floating menubar submenu, silently switching tabs and rewriting the selection under it; the same open-overlay query the Escape cascade uses).
+      const overlayOpen = ide.paletteOpen || ide.settingsOpen || ide.aux !== null || ide.wizard !== null || ide.appWizardOpen || ide.tourOpen || document.documentElement.dataset.modalOpen === "1" || document.querySelector("[data-radix-popper-content-wrapper], [role='menu'][data-state='open']") !== null;
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "a" && !inTextEntry && !overlayOpen) {
         event.preventDefault();
         if (ide.groups.length === 0) {
@@ -535,10 +554,18 @@ function IdeShell() {
         ide.ToggleSettings();
         return;
       }
-      // The tab hotkeys (1-2) — never inside a text-entry control, never behind an overlay (the old path flipped hidden tabs behind a modal).
-      if ((event.ctrlKey || event.metaKey) && /^[12]$/.test(event.key) && !inTextEntry && !overlayOpen) {
+      // The tab hotkeys (1-4) — never inside a text-entry control, never behind an overlay (the old path flipped hidden tabs behind a modal). 3 opens the Smart Organizer's tab, 4 the cluster preview (each opens on demand — a closable tab the chord re-opens). 
+      if ((event.ctrlKey || event.metaKey) && /^[1234]$/.test(event.key) && !inTextEntry && !overlayOpen) {
         event.preventDefault();
-        ide.SetTab(event.key === "1" ? "scan" : "results");
+        if (event.key === "1") {
+          ide.SetTab("scan");
+        } else if (event.key === "2") {
+          ide.SetTab("results");
+        } else if (event.key === "3") {
+          ide.OpenOrganizer();
+        } else {
+          ide.OpenOrganizerPreview();
+        }
         return;
       }
       // The panel hotkeys (gated — the old path mutated hidden panels behind a modal).
@@ -602,6 +629,14 @@ function IdeShell() {
         if (nestedOverlay) {
           return;
         }
+        // The ModalHost guard: a confirm/alert modal floating over the settings dialog or an aux surface owns the Escape FIRST (the cascade's CloseSettings/CloseAux + stopImmediatePropagation closed the dialog UNDERNEATH the confirm and left the confirm orphaned on screen — the modal host manages its own Escape and dataset.modalOpen, so the press is simply handed over).
+        if (document.documentElement.dataset.modalOpen === "1") {
+          return;
+        }
+        // The nested-dialog guard: a SECOND open Radix dialog (a strategy-help modal over the strategies dialog) owns the Escape before the cascade — Radix dismisses the topmost dialog; the cascade would otherwise close BOTH in one press.
+        if (document.querySelectorAll('[role="dialog"][data-state="open"]').length > 1) {
+          return;
+        }
         // The text-entry exemption: an Escape typed inside a search field belongs to the FIELD first (the settings search and the strategies needle clear their own text; a second press closes the dialog through Radix). The old cascade closed the whole dialog under the field's own clear-on-Escape handler, making that handler dead code.
         if (inTextEntry) {
           return;
@@ -610,7 +645,7 @@ function IdeShell() {
           ide.paletteOpen ? (ide.ClosePalette(), true) :
           ide.settingsOpen ? (ide.CloseSettings(), true) :
           ide.aux ? (ide.CloseAux(), true) :
-          ide.wizard ? (ide.CloseWizard(), true) :
+          // The dispositions WIZARD is deliberately absent: it is a Radix dialog whose own Escape path carries the in-flight confirmation guard — the cascade's unconditional close (plus stopImmediatePropagation) unmounted it mid-run and orphaned the operation's cancel probe.
           ide.appWizardOpen ? (ide.CloseAppWizard(), true) :
           ide.tourOpen ? (ide.EndTour(), true) : false;
         if (handled) {
@@ -629,6 +664,10 @@ function IdeShell() {
       return;
     }
     const guard = (event: BeforeUnloadEvent) => {
+      // A confirmed desktop exit bypasses the guard — the shell already asked through the IDE-styled modal, the user answered Exit, and the shell's win.close() is on its way; a beforeunload veto there cancelled the close while the shell had already marked it confirmed, leaving the app running with no way to ask again (the second X click sailed straight through with no prompt at all).
+      if (desktopExitBypassRef.current) {
+        return;
+      }
       // A running scan OR a pending selection is unfinished work — the warning covers both.
       if (IsScanning(ide.scan) || ide.selected.size > 0) {
         event.preventDefault();
@@ -648,6 +687,8 @@ function IdeShell() {
   const [summaryDialogOpen, setSummaryDialogOpen] = React.useState(false);
   // The pending exit resolver (the bridge's Promise<boolean> settles when the user answers).
   const pendingExitResolveRef = React.useRef<((confirmed: boolean) => void) | null>(null);
+  // The confirmed-exit bypass (the desktop modal's Exit answer sets it — the beforeunload guard above must not veto the close the shell is already performing on the user's confirmed answer).
+  const desktopExitBypassRef = React.useRef(false);
   // The bridge registration — the desktop-shell question is answerable by THIS page only
   // (the shell's executeJavaScript resolves the promise through this registration; a
   // non-IDE surface leaves it absent so the native fallback runs there).
@@ -657,6 +698,8 @@ function IdeShell() {
     host.dupexamDesktopClosePrompt = () => {
       // A fresh promise per ask — the shell awaits it before the window may close.
       return new Promise<boolean>((resolve) => {
+        // A new ask clears any stale bypass (only the Exit answer may set it).
+        desktopExitBypassRef.current = false;
         pendingExitResolveRef.current = resolve;
         setDesktopExitPrompt(true);
       });
@@ -678,10 +721,11 @@ function IdeShell() {
       <DupexamMenuBar />
       {/* The body row. */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* The resizable left sidebar (this is the ONE owner of the sidebar toggle). */}
+        {/* The resizable left sidebar (this is the ONE owner of the sidebar toggle). On a NARROW viewport it renders as an overlay drawer: full height, nearly full width, above a scrim — the workspace keeps the whole viewport underneath. */}
         {ide.sidebarOpen && (
           <>
-            <aside className="flex min-h-0 shrink-0 flex-col border-r bg-[var(--surface)]" style={{ width: layout.sidebarWidth }} data-tutorial="sidebar" aria-label="Scan sources sidebar">
+            {narrowViewport && <button type="button" aria-label="Close the sidebar" className="fixed inset-0 z-30 bg-black/40" onClick={() => ide.ToggleSidebar()} />}
+            <aside className={`${narrowViewport ? "fixed inset-y-0 left-0 z-40 flex w-[min(92vw,26rem)] flex-col shadow-2xl" : "flex min-h-0 shrink-0 flex-col border-r bg-[var(--surface)]"} bg-[var(--surface)]`} style={narrowViewport ? undefined : { width: layout.sidebarWidth }} data-tutorial="sidebar" aria-label="Scan sources sidebar">
               {/* The sidebar header (output identity, the panel header contract). */}
               <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3">
                 <ListTree className="size-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
@@ -697,8 +741,8 @@ function IdeShell() {
                 <ScanView />
               </div>
             </aside>
-            {/* The sidebar resize gutter (double-click resets). */}
-            <div className="dupexam-split-gutter" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar (double-click to reset)" onPointerDown={dragSidebar} onDoubleClick={resetSidebar} />
+            {/* The sidebar resize gutter (double-click resets; hidden in the drawer mode — a phone has no drag-resize story). */}
+            {!narrowViewport && <div className="dupexam-split-gutter" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar (double-click to reset)" onPointerDown={dragSidebar} onDoubleClick={resetSidebar} />}
           </>
  )}
         {/* The main column — a whole-surface drop target: folders dropped anywhere over the workspace grant as roots (handle grants on Chromium, staged files elsewhere). */}
@@ -717,42 +761,79 @@ function IdeShell() {
               <div className="text-xs text-[var(--text-muted)]">Handles grant directly on Chromium; other browsers stage the dropped files as a virtual root</div>
             </div>
  )}
-          {/* The workspace tab strip (the right toggles are GONE — the Window menu and Ctrl+B/J own the panels). */}
+          {/* The workspace tab strip (the right toggles are GONE — the Window menu and Ctrl+B/J own the panels). The organizer (3rd) and cluster-preview (4th) tabs are CLOSABLE: the X chip abandons the surface (the organizer tab's in-flight analysis keeps running through the keep-alive wrapper — only the run guard asks) and the active tab falls back. */}
           <div className="flex h-9 shrink-0 items-stretch border-b bg-[var(--surface)]" role="tablist" aria-label="Workspace">
             <button type="button" id="workspace-tab-scan" role="tab" aria-selected={ide.tab === "scan"} aria-controls="workspace-panel" tabIndex={ide.tab === "scan" ? 0 : -1} onClick={() => ide.SetTab("scan")} className={`flex items-center gap-1.5 border-r px-4 text-xs ${ide.tab === "scan" ? "border-t-2 border-t-[var(--primary)] bg-[var(--surface-hover)] font-medium" : "border-t-2 border-t-transparent text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`}>
               <ScanSearch className="size-3.5" aria-hidden="true" />
               Scan
             </button>
-            <button type="button" id="workspace-tab-results" role="tab" aria-selected={ide.tab === "results"} aria-controls="workspace-panel" tabIndex={ide.tab === "results" ? 0 : -1} onClick={() => ide.SetTab("results")} className={`flex items-center gap-1.5 border-r px-4 text-xs ${ide.tab === "results" ? "border-t-2 border-t-[var(--primary)] bg-[var(--surface-hover)] font-medium" : "border-t-2 border-t-transparent text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`}>
+            <button type="button" id="workspace-tab-results" role="tab" aria-selected={ide.tab === "results"} aria-controls="workspace-panel" aria-disabled={IsScanning(ide.scan)} tabIndex={ide.tab === "results" ? 0 : -1} disabled={IsScanning(ide.scan)} onClick={() => ide.SetTab("results")} title={IsScanning(ide.scan) ? "The Results tab is locked while a scan runs — the board would be a partial snapshot of a moving tree. It unlocks the moment the scan settles" : "The duplicate groups this scan found (Ctrl+2)"} className={`flex items-center gap-1.5 border-r px-4 text-xs ${ide.tab === "results" ? "border-t-2 border-t-[var(--primary)] bg-[var(--surface-hover)] font-medium" : "border-t-2 border-t-transparent text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"} ${IsScanning(ide.scan) ? "cursor-not-allowed opacity-50" : ""}`}>
               <Table2 className="size-3.5" aria-hidden="true" />
               Results
               {ide.groups.length > 0 && <span className="rounded-full bg-[var(--primary)] px-1.5 text-[9px] font-medium leading-4 text-[var(--primary-foreground)]">{ide.groups.length}</span>}
             </button>
+            {ide.organizerTabOpen && (
+              <button type="button" id="workspace-tab-organizer" role="tab" aria-selected={ide.tab === "organizer"} aria-controls="workspace-panel" tabIndex={ide.tab === "organizer" ? 0 : -1} onClick={() => ide.SetTab("organizer")} className={`group flex items-center gap-1.5 border-r pl-4 pr-2 text-xs ${ide.tab === "organizer" ? "border-t-2 border-t-[var(--primary)] bg-[var(--surface-hover)] font-medium" : "border-t-2 border-t-transparent text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`} title="The Smart Organizer — the deterministic techniques, the analysis and the guarded run (Ctrl+3)">
+                <Boxes className="size-3.5" aria-hidden="true" />
+                Smart Organizer
+                <span role="button" tabIndex={0} aria-label="Close the Smart Organizer tab" title="Close this tab (the analysis stays in the preview; Ctrl+3 reopens it)" onClick={(event) => { event.stopPropagation(); ide.CloseOrganizerTab(); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); ide.CloseOrganizerTab(); } }} className="rounded p-0.5 text-[var(--text-muted)] opacity-60 hover:bg-[var(--surface-hover)] hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--primary)]">
+                  <X className="size-3" aria-hidden="true" />
+                </span>
+              </button>
+            )}
+            {ide.organizerPreviewOpen && (
+              <button type="button" id="workspace-tab-organizer-preview" role="tab" aria-selected={ide.tab === "organizer-preview"} aria-controls="workspace-panel" tabIndex={ide.tab === "organizer-preview" ? 0 : -1} onClick={() => ide.SetTab("organizer-preview")} className={`group flex items-center gap-1.5 border-r pl-4 pr-2 text-xs ${ide.tab === "organizer-preview" ? "border-t-2 border-t-[var(--primary)] bg-[var(--surface-hover)] font-medium" : "border-t-2 border-t-transparent text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`} title="The cluster preview — what lands together, before anything moves (Ctrl+4)">
+                <FolderTree className="size-3.5" aria-hidden="true" />
+                Cluster preview
+                {ide.organizerSession && <span className="rounded-full bg-[var(--primary)] px-1.5 text-[9px] font-medium leading-4 text-[var(--primary-foreground)]">{ide.organizerSession.Plan.Clusters.length}</span>}
+                <span role="button" tabIndex={0} aria-label="Close the cluster preview tab" title="Close this tab (Ctrl+4 reopens it when an analysis exists)" onClick={(event) => { event.stopPropagation(); ide.CloseOrganizerPreview(); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); ide.CloseOrganizerPreview(); } }} className="rounded p-0.5 text-[var(--text-muted)] opacity-60 hover:bg-[var(--surface-hover)] hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--primary)]">
+                  <X className="size-3" aria-hidden="true" />
+                </span>
+              </button>
+            )}
           </div>
-          {/* The active workspace surface (shaped boot skeleton; the tablist's aria-controls target). */}
-          <div id="workspace-panel" role="tabpanel" aria-labelledby={ide.tab === "scan" ? "workspace-tab-scan" : "workspace-tab-results"} className="min-h-0 flex-1 overflow-hidden">
-            {ide.booting ? <BootSkeleton /> : ide.tab === "results" ? (hasResults ? <ResultsView /> : scanCompleted ? (
-              <div className="dupexam-scroll flex h-full flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-6 text-center">
-                <CircleCheck className="size-10 shrink-0 text-[var(--success)]" aria-hidden="true" />
-                <p className="text-sm font-medium">No duplicates found among {ide.files.length.toLocaleString()} scanned file{ide.files.length === 1 ? "" : "s"}.</p>
-                <p className="max-w-md text-xs text-[var(--text-muted)]">The tree you granted is clean under the current criteria — adjust the size bounds or enable similar matching in the Scan tab, then run another scan.</p>
-                {/* The read-only completion statistics (the honest final figures the scan closed on — read-only by construction: every row renders from the settled state, no control touches it). */}
-                <CleanScanSummary ide={ide} />
-                {/* The two affordances the user asked for: copy the summary, show the summary. */}
-                <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-                  <CopySummaryButton ide={ide} />
-                  <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => setSummaryDialogOpen(true)}>
-                    <Table2 className="size-3.5" aria-hidden="true" /> Show the summary
-                  </Button>
-                </div>
-              </div>
-            ) : scanInterrupted ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-                <CircleStop className="size-10 text-[var(--warning)]" aria-hidden="true" />
-                <p className="text-sm font-medium">The last scan was {ide.scan.Phase === "error" ? "interrupted by an error" : "cancelled"} — these {ide.files.length.toLocaleString()} partial files are parked, not a clean result.</p>
-                <p className="max-w-md text-xs text-[var(--text-muted)]">Run the scan again for a complete picture of the granted roots.</p>
-              </div>
-            ) : <WorkspaceWelcome />) : <ScanSurface />}
+          {/* The active workspace surface (shaped boot skeleton; the tablist's aria-controls target). The organizer surfaces render through KEEP-ALIVE wrappers: the organizer tab and the preview tab stay MOUNTED once opened (hidden, not unmounted, while another tab shows) so an in-flight analysis — a worker-pool fingerprint pass over thousands of files — survives every tab switch; only the X close (or the session clear) unmounts them. */}
+          <div id="workspace-panel" role="tabpanel" aria-labelledby={ide.tab === "scan" ? "workspace-tab-scan" : ide.tab === "results" ? "workspace-tab-results" : ide.tab === "organizer" ? "workspace-tab-organizer" : "workspace-tab-organizer-preview"} className="min-h-0 flex-1 overflow-hidden">
+            {ide.booting ? (
+              <BootSkeleton />
+            ) : (
+              <>
+                {/* The PERMANENT surfaces (Scan + Results) — conditionally rendered; they hold no long-running component work (a scan's state lives in the runner and the external store, not in the surface), so the unmount-on-switch the IDE always carried stays. */}
+                {ide.tab !== "organizer" && ide.tab !== "organizer-preview" && (ide.tab === "results" ? (hasResults ? <ResultsView /> : scanCompleted ? (
+                  <div className="dupexam-scroll flex h-full flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-6 text-center">
+                    <CircleCheck className="size-10 shrink-0 text-[var(--success)]" aria-hidden="true" />
+                    <p className="text-sm font-medium">No duplicates found among {ide.files.length.toLocaleString()} scanned file{ide.files.length === 1 ? "" : "s"}.</p>
+                    <p className="max-w-md text-xs text-[var(--text-muted)]">The tree you granted is clean under the current criteria — adjust the size bounds or enable similar matching in the Scan tab, then run another scan.</p>
+                    {/* The read-only completion statistics (the honest final figures the scan closed on — read-only by construction: every row renders from the settled state, no control touches it). */}
+                    <CleanScanSummary ide={ide} />
+                    {/* The two affordances the user asked for: copy the summary, show the summary. */}
+                    <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                      <CopySummaryButton ide={ide} />
+                      <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={() => setSummaryDialogOpen(true)}>
+                        <Table2 className="size-3.5" aria-hidden="true" /> Show the summary
+                      </Button>
+                    </div>
+                  </div>
+                ) : scanInterrupted ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+                    <CircleStop className="size-10 text-[var(--warning)]" aria-hidden="true" />
+                    <p className="text-sm font-medium">The last scan was {ide.scan.Phase === "error" ? "interrupted by an error" : "cancelled"} — these {ide.files.length.toLocaleString()} partial files are parked, not a clean result.</p>
+                    <p className="max-w-md text-xs text-[var(--text-muted)]">Run the scan again for a complete picture of the granted roots.</p>
+                  </div>
+                ) : <WorkspaceWelcome />) : <ScanSurface />)}
+                {/* The CLOSABLE organizer surfaces — KEEP-ALIVE: each renders in ONE STABLE TREE POSITION for as long as its tab is open (a className flip hides it, never a remount), so an in-flight analysis — a worker-pool fingerprint pass over thousands of files — and the picker drafts survive EVERY tab switch; only the tab's X close (or the session clear) unmounts them. */}
+                {ide.organizerTabOpen && (
+                  <div className={ide.tab === "organizer" ? "h-full" : "hidden"} aria-hidden={ide.tab === "organizer" ? undefined : true}>
+                    <OrganizerTabBody />
+                  </div>
+                )}
+                {ide.organizerPreviewOpen && (
+                  <div className={ide.tab === "organizer-preview" ? "h-full" : "hidden"} aria-hidden={ide.tab === "organizer-preview" ? undefined : true}>
+                    <OrganizerPreviewTabBody />
+                  </div>
+                )}
+              </>
+            )}
           </div>
           {/* The bottom output panel. */}
           {ide.bottomOpen && (
@@ -819,12 +900,18 @@ function IdeShell() {
       {ide.tourOpen && <GuidedTour onClose={() => ide.EndTour()} />}
       {/* The app-owned workspace context menu (the native right-click is suppressed everywhere except text entry). */}
       {workspaceMenu && (
-        <div role="menu" aria-label="Workspace actions" className="fixed z-[70] min-w-56 overflow-hidden rounded-md border bg-[var(--surface)] py-1 text-xs shadow-lg" style={{ left: Math.min(workspaceMenu.X, window.innerWidth - 236), top: Math.min(workspaceMenu.Y, window.innerHeight - 376) }} onClick={(event) => event.stopPropagation()} ref={(node) => { if (node && document.activeElement?.getAttribute("role") !== "menuitem") { node.querySelector<HTMLElement>("button:not([disabled])")?.focus(); } }} onKeyDown={(event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])")); const current = buttons.indexOf(document.activeElement as HTMLButtonElement); const next = event.key === "ArrowDown" ? buttons[Math.min(buttons.length - 1, current + 1)] : buttons[Math.max(0, current - 1)]; next?.focus(); } }}>
+        <div role="menu" aria-label="Workspace actions" className="fixed z-[70] min-w-56 overflow-hidden rounded-md border bg-[var(--surface)] py-1 text-xs shadow-lg" style={{ left: Math.max(8, Math.min(workspaceMenu.X, window.innerWidth - 300)), top: Math.max(8, Math.min(workspaceMenu.Y, Math.max(window.innerHeight - 420, 8))) }} onClick={(event) => event.stopPropagation()} ref={(node) => { if (node && document.activeElement?.getAttribute("role") !== "menuitem") { node.querySelector<HTMLElement>("button:not([disabled])")?.focus(); } }} onKeyDown={(event) => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])")); const current = buttons.indexOf(document.activeElement as HTMLButtonElement); const next = event.key === "ArrowDown" ? buttons[Math.min(buttons.length - 1, current + 1)] : buttons[Math.max(0, current - 1)]; next?.focus(); } }}>
           <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]" onClick={() => { setWorkspaceMenu(null); ide.SetTab("scan"); }}>
             <ListTree className="size-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" /> Go to the Scan tab <span className="ml-auto font-mono text-[10px] text-[var(--text-muted)]">Ctrl+1</span>
           </button>
           <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]" onClick={() => { setWorkspaceMenu(null); ide.SetTab("results"); }}>
             <Table2 className="size-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" /> Go to the Results tab <span className="ml-auto font-mono text-[10px] text-[var(--text-muted)]">Ctrl+2</span>
+          </button>
+          <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]" onClick={() => { setWorkspaceMenu(null); ide.OpenOrganizer(); }}>
+            <Boxes className="size-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" /> The Smart Organizer tab <span className="ml-auto font-mono text-[10px] text-[var(--text-muted)]">Ctrl+3</span>
+          </button>
+          <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]" onClick={() => { setWorkspaceMenu(null); ide.OpenOrganizerPreview(); }}>
+            <FolderTree className="size-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" /> The cluster preview tab <span className="ml-auto font-mono text-[10px] text-[var(--text-muted)]">Ctrl+4</span>
           </button>
           <div className="my-1 border-t" />
           <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]" onClick={() => { setWorkspaceMenu(null); ide.SelectAll(); }} disabled={ide.groups.length === 0}>
@@ -857,7 +944,7 @@ function IdeShell() {
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => { pendingExitResolveRef.current?.(false); pendingExitResolveRef.current = null; setDesktopExitPrompt(false); }}>Cancel</Button>
-            <Button variant="destructive" onClick={() => { pendingExitResolveRef.current?.(true); pendingExitResolveRef.current = null; setDesktopExitPrompt(false); }}>
+            <Button variant="destructive" onClick={() => { desktopExitBypassRef.current = true; pendingExitResolveRef.current?.(true); pendingExitResolveRef.current = null; setDesktopExitPrompt(false); }}>
               <LogOut className="size-4" aria-hidden="true" /> Exit
             </Button>
           </DialogFooter>
@@ -865,6 +952,8 @@ function IdeShell() {
       </Dialog>
       {/* The clean-scan summary dialog (the Show-the-summary button on the clean-tree empty state). */}
       <SummaryDialog ide={ide} open={summaryDialogOpen} onClose={() => setSummaryDialogOpen(false)} />
+      {/* The always-mounted progress mirror: the document title + the desktop taskbar button track the live scan percent from the SHELL level, and every terminal phase (done, cancelled, error) clears them — the old per-surface writer unmounted with the Results tab jump and the taskbar stayed lodged at the last ratio. */}
+      <ScanProgressMirror />
       <ToastStack />
     </div>
  );

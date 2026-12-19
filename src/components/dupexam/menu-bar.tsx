@@ -1,9 +1,10 @@
 "use client";
 
-/** The menu bar — the IDE-style chrome: a Radix Menubar with seven icon-bearing menus (every item carries a lucide glyph like the IDE), plus the right quick-actions strip — Hint-wrapped icon buttons (Operations, Recovery, Log, Command palette, Shortcuts, the bottom panel, the sidebar), the theme dropdown, the Settings button and the live roots/selection chips. The shell owns zero logic. */
+/** The menu bar — the IDE-style chrome: a Radix Menubar with eight icon-bearing menus (every item carries a lucide glyph like the IDE), plus the right quick-actions strip — Hint-wrapped icon buttons (Operations, Recovery, Organize, Log, Command palette, Shortcuts, the bottom panel, the sidebar), the theme dropdown, the Settings button and the live roots/selection chips. The shell owns zero logic. */
+import { PhaseLabel } from "@/components/dupexam/status-footer";
 import * as React from "react";
-import { Activity, ArrowDownUp, Ban, BookOpen, Check, CheckSquare, Clock, Coffee, Command, Copy, Download, Eraser, FileDown, FlaskConical, FolderInput, FolderSearch, Github, Grid2x2, History, Images, Info, Keyboard, Layers, LayoutDashboard, LayoutGrid, ListFilter, Map, Menu, Moon, Palette, PanelBottom, PanelLeft, Pause, Play, RotateCcw, Rows2, Ruler, Scale, Settings, Sparkles, Sun, Table2, Target, Trophy, Type, UserRound, Wand2, X } from "lucide-react";
-import { Menubar, MenubarCheckboxItem, MenubarContent, MenubarItem, MenubarLabel, MenubarMenu, MenubarSeparator, MenubarShortcut, MenubarSub, MenubarSubContent, MenubarSubTrigger, MenubarTrigger } from "@/components/ui/menubar";
+import { Activity, ArrowDownUp, Ban, BookOpen, Boxes, Check, CheckSquare, CircleStop, Clock, Coffee, Command, Copy, Download, Eraser, FileDown, FlaskConical, FolderInput, FolderSearch, FolderTree, Github, Grid2x2, History, Images, Info, Keyboard, Layers, LayoutDashboard, LayoutGrid, ListChecks, ListFilter, Map, Menu, Moon, Palette, PanelBottom, PanelLeft, Pause, Play, RotateCcw, Rows2, Ruler, Scale, Settings, Sparkles, Sun, Table2, Target, Trophy, Type, Undo2, UserRound, Wand2, X } from "lucide-react";
+import { Menubar, MenubarCheckboxItem, MenubarContent, MenubarItem, MenubarLabel, MenubarMenu, MenubarSeparator, MenubarShortcut, MenubarSub, MenubarSubContent, MenubarSubTrigger, MenubarTrigger, MenuTooltipsProvider } from "@/components/ui/menubar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Hint, HintProvider } from "@/components/dupexam/hint";
 import { useIde, useModals, IsScanning } from "@/components/dupexam/ide-state";
@@ -108,6 +109,7 @@ export function DupexamMenuBar() {
   const selectAllTitle = `Ticks each group's keeper for the ${defaultStrategy?.Label ?? "strategy"} strategy and selects every other visible member — the crosses are what Move / Trash / Delete act on`;
 
   return (
+    <MenuTooltipsProvider enabled={ide.settings.ui.menuTooltips}>
     <HintProvider>
       <div className="flex h-10 items-center gap-1 border-b bg-[var(--surface)] px-2" data-tutorial="menubar">
         {/* The brand block (the IDE left-edge mark). */}
@@ -116,7 +118,8 @@ export function DupexamMenuBar() {
           <span className="text-sm font-semibold tracking-tight">DupeXam</span>
           <span className="rounded bg-[var(--surface-hover)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">v{APP_VERSION}</span>
         </div>
-        <Menubar className="dupexam-menubar-row h-full min-w-0 border-none bg-transparent shadow-none">
+        {/* The desktop menubar hides below md — the strip clipped at ~320px of menu width with overflow:hidden while the hamburger owns the narrow contract. */}
+        <Menubar className="dupexam-menubar-row hidden h-full min-w-0 border-none bg-transparent shadow-none md:flex">
           {/* FILE — roots, scan lifecycle, exports. */}
           <MenubarMenu>
             <MenubarTrigger className="data-[highlighted]:bg-[var(--surface-hover)]" title={menuTip("File menu — roots, scan lifecycle, exports")}>
@@ -347,6 +350,29 @@ export function DupexamMenuBar() {
               </MenubarItem>
             </MenubarContent>
           </MenubarMenu>
+          {/* ORGANIZE — the Smart File Organizer: ONE entry point (every technique lives in the organizer tab's own picker — the per-technique submenus opened the same surface anyway, and they refused to open without a granted root), the rule builder and the undo. */}
+          <MenubarMenu>
+            <MenubarTrigger className="data-[highlighted]:bg-[var(--surface-hover)]" title={menuTip("Organize menu — the Smart Organizer tab, the rule builder and the one-click undo")}>
+              Organize
+            </MenubarTrigger>
+            <MenubarContent align="start">
+              <MenubarItem onSelect={() => ide.OpenOrganizer()} title="The Smart Organizer tab — fourteen deterministic techniques (type, date, content and pattern clustering) in one picker, each one auto-explaining how it works, what it detects and what the output is; the analysis opens the cluster preview so you see what lands together before anything moves. No granted root needed to open: the tab carries its own grant guidance">
+                <Boxes className="size-4" /> The Smart Organizer…
+                <MenubarShortcut>Ctrl+3</MenubarShortcut>
+              </MenubarItem>
+              <MenubarItem onSelect={() => ide.OpenOrganizerPreview()} disabled={!ide.organizerSession} title={ide.organizerSession ? "The cluster preview tab — the last analysis's clusters listed like the Results tab, before anything moves" : "Run an analysis in the Smart Organizer first — the preview renders the clusters it built"}>
+                <FolderTree className="size-4" /> Cluster Preview…
+                <MenubarShortcut>Ctrl+4</MenubarShortcut>
+              </MenubarItem>
+              <MenubarSeparator />
+              <MenubarItem onSelect={() => ide.OpenRuleBuilder()} title="The visual rule builder: ordered rules of extensions, substrings, regexes, size bands and true formats — the saved sets run in the organizer's Rule Builder technique">
+                <ListFilter className="size-4" /> Rule Builder…
+              </MenubarItem>
+              <MenubarItem onSelect={() => void ide.UndoLastOrganization()} title="The newest UNRESTORED organizer manifest loads into the recovery dialog — the same preview, remembered-folders and restore-report flow a loaded .recovery file gets; a fully restored organization never replays">
+                <Undo2 className="size-4" /> Undo Last Organization
+              </MenubarItem>
+            </MenubarContent>
+          </MenubarMenu>
           {/* WINDOW — layout resets (the IDE Window slot). */}
           <MenubarMenu>
             <MenubarTrigger className="data-[highlighted]:bg-[var(--surface-hover)]" title={menuTip("Window menu — layout toggles and resets")}>
@@ -411,17 +437,43 @@ export function DupexamMenuBar() {
             </MenubarContent>
           </MenubarMenu>
         </Menubar>
-        {/* ─── The mobile hamburger (the same menus in a dropdown — the narrow-screen contract). */}
+        {/* ─── The mobile hamburger (the same menus in a dropdown — the narrow-screen contract). The quick menu carries the CRITICAL menubar items too (scan lifecycle + Export results): the desktop Menubar hides below md and a phone without these entries could not pause, cancel or export a scan at all. */}
         <div className="ml-auto flex items-center gap-0.5 md:hidden">
           <DropdownMenu>
             <DropdownMenuTrigger className="flex size-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)]" aria-label="Open the quick menu">
               <Menu className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuLabel>Quick actions</DropdownMenuLabel>
-              <DropdownMenuItem className="gap-2" onSelect={() => ide.RunScan()} disabled={scanning || ide.roots.length === 0 || ide.rootLoading !== null} title={ide.rootLoading !== null ? "A folder is still loading — the scan unlocks when it lands" : undefined}>
-                <Play className="size-3.5 shrink-0" /> Scan the granted roots
+              <DropdownMenuLabel>Scan</DropdownMenuLabel>
+              {/* The disabled-gate tooltip bridge (the dropdown items disable pointer events, so a native title never shows — the same span wrapper the Menubar items use). */}
+              <DropdownMenuItem className="gap-2 [&>[data-slot=dropdown-tip]]:pointer-events-auto" onSelect={() => ide.RunScan()} disabled={scanning || ide.roots.length === 0 || ide.rootLoading !== null}>
+                <span className="contents" data-slot="dropdown-tip" title={ide.rootLoading !== null ? "A folder is still loading — the scan unlocks when it lands" : undefined}>
+                  <Play className="size-3.5 shrink-0" /> Scan the granted roots
+                </span>
               </DropdownMenuItem>
+              {scanning && !ide.scan.Paused ? (
+                <DropdownMenuItem className="gap-2" onSelect={() => ide.PauseScan()}>
+                  <Pause className="size-3.5 shrink-0" /> Pause the scan
+                </DropdownMenuItem>
+              ) : null}
+              {scanning && ide.scan.Paused ? (
+                <DropdownMenuItem className="gap-2" onSelect={() => ide.ResumeScan()}>
+                  <Play className="size-3.5 shrink-0" /> Resume the paused scan
+                </DropdownMenuItem>
+              ) : null}
+              {scanning ? (
+                <DropdownMenuItem className="gap-2" onSelect={() => void RequestScanCancel(ide)}>
+                  <CircleStop className="size-3.5 shrink-0" /> Cancel the scan…
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem className="gap-2" onSelect={() => ide.SetTab("results")} disabled={ide.files.length === 0}>
+                <Table2 className="size-3.5 shrink-0" /> Results tab
+              </DropdownMenuItem>
+              <DropdownMenuItem className="gap-2" onSelect={() => ide.SetTab("scan")}>
+                <FolderSearch className="size-3.5 shrink-0" /> Scan tab
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Results</DropdownMenuLabel>
               <DropdownMenuItem className="gap-2" onSelect={() => ide.OpenAux("operations")}>
                 <History className="size-3.5 shrink-0" /> Operation history…
               </DropdownMenuItem>
@@ -431,13 +483,32 @@ export function DupexamMenuBar() {
               <DropdownMenuItem className="gap-2" onSelect={() => ide.OpenAux("strategies")}>
                 <Scale className="size-3.5 shrink-0" /> Strategies…
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Organize</DropdownMenuLabel>
+              <DropdownMenuItem className="gap-2" onSelect={() => ide.OpenOrganizer()}>
+                <Boxes className="size-3.5 shrink-0" /> The Smart Organizer…
+              </DropdownMenuItem>
+              <DropdownMenuItem className="gap-2" onSelect={() => ide.OpenOrganizerPreview()} disabled={!ide.organizerSession}>
+                <FolderTree className="size-3.5 shrink-0" /> Cluster preview…
+              </DropdownMenuItem>
+              <DropdownMenuItem className="gap-2" onSelect={() => ide.OpenRuleBuilder()}>
+                <ListChecks className="size-3.5 shrink-0" /> Rule builder…
+              </DropdownMenuItem>
+              <DropdownMenuItem className="gap-2" onSelect={() => void ide.UndoLastOrganization()}>
+                <Undo2 className="size-3.5 shrink-0" /> Undo the last organization
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem className="gap-2" onSelect={() => ide.OpenAux("log")}>
                 <Activity className="size-3.5 shrink-0" /> Log…
               </DropdownMenuItem>
               <DropdownMenuItem className="gap-2" onSelect={() => ide.OpenAux("treemap")}>
                 <Grid2x2 className="size-3.5 shrink-0" /> Wasted by folder…
               </DropdownMenuItem>
+              <DropdownMenuItem className="gap-2" onSelect={() => { ide.SetTab("results"); ide.Toast("The export formats live on the Results toolbar's Export menu.", "info", "Export results"); }} disabled={ide.files.length === 0}>
+                <FileDown className="size-3.5 shrink-0" /> Export results…
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuLabel>Window</DropdownMenuLabel>
               <DropdownMenuItem className="gap-2" onSelect={() => ide.TogglePalette()}>
                 <Command className="size-3.5 shrink-0" /> Command palette
               </DropdownMenuItem>
@@ -465,7 +536,7 @@ export function DupexamMenuBar() {
           <HintGate hint={scanning ? `A scan is already running (${ide.scan.Phase})` : ide.roots.length === 0 ? "Grant a folder root first (File ▸ Scan setup)" : `Scan ${ide.roots.length} granted root${ide.roots.length === 1 ? "" : "s"}`}>
             <button type="button" onClick={() => ide.RunScan()} disabled={scanning || ide.roots.length === 0 || ide.rootLoading !== null} aria-label="Scan the granted roots" aria-keyshortcuts="Control+Enter" title={ide.rootLoading !== null ? "A folder is still loading — the scan unlocks when it lands" : undefined} className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--success)] hover:bg-[var(--surface-hover)] disabled:opacity-40">
               <Play className="size-3.5" />
-              <span className="hidden font-mono text-[9px] sm:inline">{scanning ? ide.scan.Phase : "scan"}</span>
+              <span className="hidden font-mono text-[9px] sm:inline">{scanning ? PhaseLabel(ide.scan.Phase) : "Scan"}</span>
             </button>
           </HintGate>
           {/* The operations-history quick button. */}
@@ -478,6 +549,12 @@ export function DupexamMenuBar() {
           <HintGate hint="Recovery — load a manifest and restore a move">
             <button type="button" onClick={() => ide.OpenAux("recovery")} aria-label="Recovery" className="hidden size-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)] md:flex">
               <RotateCcw className="size-4" />
+            </button>
+          </HintGate>
+          {/* The Smart Organizer quick button. */}
+          <HintGate hint="The Smart Organizer — cluster a chaotic folder by type, date, content or pattern">
+            <button type="button" onClick={() => ide.OpenOrganizer()} aria-label="The Smart Organizer" className="hidden size-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)] md:flex">
+              <Boxes className="size-4" />
             </button>
           </HintGate>
           {/* The strategies quick button. */}
@@ -529,8 +606,9 @@ export function DupexamMenuBar() {
                 <DropdownMenuSub key={family}>
                   <DropdownMenuSubTrigger aria-label={family === "light" ? "Light family themes" : "Dark family themes"}>{family === "light" ? "Light family" : "Dark family"}</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent onMouseLeave={RestoreThemeFromSettings} onBlur={(event: React.FocusEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { RestoreThemeFromSettings(); } }}>
+                    {/* The hover OR FOCUS preview per item (keyboard parity with the View ▸ Theme submenu — a keyboard user once had to commit blind to see a palette); the active theme carries the same visual state the menubar's checkbox shows. */}
                     {themeList.filter((theme) => theme.Dark === (family === "dark")).map((theme) => (
-                      <DropdownMenuItem key={theme.Id} onMouseEnter={() => PreviewThemeHover(theme)} onSelect={() => ide.UpdateSettings({ themeId: theme.Id })} className="gap-2">
+                      <DropdownMenuItem key={theme.Id} onMouseEnter={() => PreviewThemeHover(theme)} onFocus={() => PreviewThemeHover(theme)} onSelect={() => ide.UpdateSettings({ themeId: theme.Id })} aria-checked={ide.settings.themeId === theme.Id} className={`gap-2 ${ide.settings.themeId === theme.Id ? "font-semibold text-[var(--primary)]" : ""}`}>
                         {theme.Dark ? <Moon className="size-3.5 shrink-0" /> : <Sun className="size-3.5 shrink-0" />}
                         <span className="flex-1 truncate">{theme.Label}</span>
                         <span className="size-3 shrink-0 rounded-full border" style={{ background: theme.Primary }} aria-hidden="true" />
@@ -571,5 +649,6 @@ export function DupexamMenuBar() {
         </div>
       </div>
     </HintProvider>
- );
+    </MenuTooltipsProvider>
+  );
 }

@@ -73,7 +73,7 @@ export interface DeleteOptions {
   ShouldCancel?: () => boolean;
 }
 
-/** The recovery manifest (the OP-….recovery file). */
+/** The recovery manifest (the OP-….recovery / ORG-….recovery file). */
 export interface RecoveryManifest {
   /** Optional: the streamed chunk size the move recorded (the restore threads the same knob back into the move-home path). */
   ChunkBytes?: number;
@@ -87,6 +87,10 @@ export interface RecoveryManifest {
   OperationId: string;
   /** The creation timestamp. */
   CreatedAt: number;
+  /** Optional: the restore-completed timestamp — set ONCE a fully successful restore settles every entry. A manifest carrying this flag is FINISHED: loading it locks the restore buttons (the app refuses a second restore), and the one-click organizer undo skips it (no recovery executes twice). The stamp rides OUTSIDE the four checksummed blocks, so a stamped manifest still verifies under its original ManifestSha256. */
+  RestoredAt?: number;
+  /** The restore flag — 0 the moment the manifest is written (the operation's files are still moved/organized), flipped to 1 exactly once when a restore settles every entry. A loaded manifest carrying 1 is FINISHED: the app refuses the restore and names WHEN it settled (the multi-recovery guard — a second replay would only hunt for files that are already back). Like RestoredAt, the flag rides OUTSIDE the four checksummed blocks, so a stamped manifest still verifies under its original ManifestSha256. */
+  Restored?: 0 | 1;
   /** The disposition mode. */
   Mode: "MoveToFolder";
   /** The destination summary. */
@@ -98,7 +102,7 @@ export interface RecoveryManifest {
   /** Optional: the source roots' absolute disk paths as recorded by the desktop build (the restore re-uses them without a re-grant). */
   RootOsPaths?: { Idx: number; Name: string; OsPath: string }[];
   /** The operation summary. */
-  Summary: { TotalFiles: number; TotalBytes: number; Succeeded: number; Failed: number };
+  Summary: { TotalFiles: number; TotalBytes: number; Succeeded: number; Failed: number; /** Optional: the conflict/cancel skipped count (the organizer records it so Succeeded + Failed + Skipped sums to TotalFiles). */ Skipped?: number };
   /** The entry checksum (integrity guard for the restore). */
   ManifestSha256: string;
   /** The per-file entries. */
@@ -127,6 +131,34 @@ export interface RecoveryEntry {
   Error: string;
   /** The final new path. */
   NewPath: string;
+}
+
+/** A move/organize disposition's outcome. SkipReasons tallies the deliberate non-actions BY CATEGORY — "vanished" (the source file is already gone from the tree: an earlier move/organize/restore beat this disposition to it), "changed" (the file's bytes changed since the scan), "conflict" (the destination name is taken under the skip policy / the suffix cap) and "readonly" (an input-mode browser root cannot move) — so the caller's toast names WHY nothing moved instead of a bare count. */
+export interface MoveOutcome {
+  /** The operation id. */
+  OpId: string;
+  /** The files moved. */
+  Succeeded: number;
+  /** The files that failed (named reasons in the manifest). */
+  Failed: number;
+  /** The deliberate non-actions (all categories). */
+  Skipped: number;
+  /** The per-category skip tally (the toast's honest breakdown). */
+  SkipReasons?: { Vanished: number; Changed: number; Conflict: number; ReadOnly: number };
+  /** The files whose bytes CHANGED since the scan and still moved — their CURRENT bytes landed, with a fresh size + SHA-256 in the manifest (the toast names this board so it never reads as a silent mismatch). */
+  MovedChanged?: number;
+  /** The recovery manifest's landing (false names a refusal before any move). */
+  ManifestOk: boolean;
+  /** True when the cancel gate stopped the run partway. */
+  Cancelled: boolean;
+  /** The moved files' paths (the results prune set). */
+  SucceededPaths: string[];
+  /** The records skipped because their source no longer exists (stale results rows — the caller prunes them so the vanished files cannot be re-selected and re-disposed; the repeat-click loop this closes: every retry reported "0 moved, N skipped" with no hint the rows were dead). */
+  VanishedPaths: string[];
+  /** The dry-run's rendered destination lines. */
+  DryRunLines?: string[];
+  /** The refusal reason (a refusal runs nothing). */
+  Reason?: string;
 }
 
 /** The executor module. */
@@ -171,8 +203,8 @@ export const Executor = {
     return dir;
   },
 
-  /** Move one file (native move() with a checksum-verified copy+delete fallback — the verification STREAMS in 8MB chunks, never a whole-file arrayBuffer: a 4 GB video move allocates the copy chunk only, not 2× the file). Returns the failure reason alongside the verdict so manifests and reports can say WHY (not "permission, vanished file, or checksum mismatch"). */
-  async MoveFile(source: { ParentHandle: FileSystemDirectoryHandle | null; Name: string; Granted?: import("./fs-compat").GrantedRoot | null; RelPath?: string }, destDir: FileSystemDirectoryHandle, finalName: string, expectedSha256 = "", chunkBytes: number = DEFAULT_CHUNK_BYTES): Promise<{ Ok: boolean; Reason: string }> {
+  /** Move one file (native move() with a checksum-verified copy+delete fallback — the verification STREAMS in 8MB chunks, never a whole-file arrayBuffer: a 4 GB video move allocates the copy chunk only, not 2× the file). Returns the failure reason alongside the verdict so manifests and reports can say WHY (not "permission, vanished file, or checksum mismatch"). The conflict policy only rides the copy-fallback's re-probe (the caller resolved the name once; a concurrent writer taking the name between the plan and the write is re-resolved under the SAME policy instead of overwriting). */
+  async MoveFile(source: { ParentHandle: FileSystemDirectoryHandle | null; Name: string; Granted?: import("./fs-compat").GrantedRoot | null; RelPath?: string }, destDir: FileSystemDirectoryHandle, finalName: string, expectedSha256 = "", chunkBytes: number = DEFAULT_CHUNK_BYTES, conflictPolicy: "suffix" | "skip" | "overwrite" = "suffix"): Promise<{ Ok: boolean; Reason: string; Skipped?: boolean; FinalName?: string }> {
     // The unified resolution first: an input-mode source resolves its File through the grant (MoveFile itself works over either provider for copy-out flows).
     let sourceFile: File | null = null;
     if (source.ParentHandle) {
@@ -183,7 +215,7 @@ export const Executor = {
         if (typeof movable.move === "function") {
           try {
             await movable.move(destDir, finalName);
-            return { Ok: true, Reason: "" };
+            return { Ok: true, Reason: "", FinalName: finalName };
           } catch {
             // The native move failed — fall through to the checksum-verified copy+delete fallback.
           }
@@ -204,10 +236,19 @@ export const Executor = {
     if (!sourceFile) {
       return { Ok: false, Reason: "the source could not be resolved" };
     }
-    // The copy+delete fallback (the copy is checksum-verified before the source is removed).
+    // The copy+delete fallback (the copy is ALWAYS checksum-verified against the source before the source is removed — the old gate skipped even the copy-vs-source comparison when the record carried no full digest, so every un-full-hashed file (similar-group members, fast-tier skippers) was copied blind and then deleted).
     let writable: FileSystemWritableFileStream | null = null;
     try {
-      const written = await destDir.getFileHandle(finalName, { create: true });
+      // The write-name re-probe (the probe that minted finalName and the write below are two steps — a concurrent writer landing the SAME name in between was silently truncated by createWritable; the re-check re-resolves once under the policy instead of overwriting).
+      let writeName = finalName;
+      if (conflictPolicy !== "overwrite") {
+        const reResolved = await Executor.ResolveConflict(destDir, finalName, conflictPolicy);
+        if (reResolved === null) {
+          return { Ok: false, Reason: "skipped — the destination name was taken between the plan and the write (skip policy)", Skipped: true };
+        }
+        writeName = reResolved;
+      }
+      const written = await destDir.getFileHandle(writeName, { create: true });
       writable = await written.createWritable();
       // The streamed write (slice-by-slice — constant memory).
       const chunkSize = chunkBytes;
@@ -216,19 +257,17 @@ export const Executor = {
         await writable.write(await slice.arrayBuffer());
       }
       await writable.close();
-      // The verification: STREAM both source and copy in chunks — never arrayBuffer() the whole pair.
-      if (expectedSha256) {
-        const copy = await written.getFile();
-        const streamMatch = await Executor.VerifyFilesStreamed(sourceFile, copy, expectedSha256);
-        if (!streamMatch) {
-          // The partial copy is removed; the source survives untouched.
-          try {
-            await destDir.removeEntry(finalName);
-          } catch {
-            // The cleanup is best-effort; the failure is reported below.
-          }
-          return { Ok: false, Reason: "checksum mismatch — the file's bytes changed after the move (the copy was discarded, the file is untouched)" };
+      // The verification: STREAM both source and copy in chunks — never arrayBuffer() the whole pair. The expected SHA-256 is enforced whenever the record carries one; without one the copy-vs-source comparison still runs (an unverified copy followed by a source removal is data loss, not a move).
+      const copy = await written.getFile();
+      const streamMatch = await Executor.VerifyFilesStreamed(sourceFile, copy, expectedSha256);
+      if (!streamMatch) {
+        // The partial copy is removed; the source survives untouched.
+        try {
+          await destDir.removeEntry(writeName);
+        } catch {
+          // The cleanup is best-effort; the failure is reported below.
         }
+        return { Ok: false, Reason: expectedSha256 ? "checksum mismatch — the file's bytes changed after the move (the copy was discarded, the file is untouched)" : "the copy's bytes did not match the source (the copy was discarded, the file is untouched)" };
       }
       // The source removal (input-mode sources have no parent handle — the browser folder is read-only anyway).
       if (source.ParentHandle) {
@@ -239,7 +278,7 @@ export const Executor = {
           return { Ok: false, Reason: "the copy landed but the original could not be removed (permission) — the file now exists in both places" };
         }
       }
-      return { Ok: true, Reason: "" };
+      return { Ok: true, Reason: "", FinalName: writeName };
     } catch {
       // The in-flight writable is aborted so the swap file never lingers on a failed write (quota/permission refusals used to leave .crswap files behind).
       try {
@@ -363,10 +402,24 @@ export const Executor = {
   },
 
   /** Verify a file's content digest against the recorded quick hash BEFORE removal — a file changed mid-scan would otherwise move/delete silently (the quick sample re-hash catches it; a digest mismatch aborts the disposition of that file). */
-  async VerifySourceBeforeRemoval(record: FileRecord, parent: { ParentHandle: FileSystemDirectoryHandle | null; Name: string; RelPath: string }, roots: ScanRoot[]): Promise<boolean> {
+  async VerifySourceBeforeRemoval(record: FileRecord, parent: { ParentHandle: FileSystemDirectoryHandle | null; Name: string; RelPath: string }, roots: ScanRoot[]): Promise<"ok" | "changed" | "vanished"> {
+    // The inspection delegate (the verdict rides along).
+    return (await Executor.InspectSourceBeforeRemoval(record, parent, roots)).Verdict;
+  },
+
+  /** The full pre-disposition inspection: the verdict PLUS the resolved current File, so the MOVE path — which moves a changed file's CURRENT bytes instead of skipping it — can stamp the fresh size and digest into the recovery manifest without resolving the file twice. */
+  async InspectSourceBeforeRemoval(record: FileRecord, parent: { ParentHandle: FileSystemDirectoryHandle | null; Name: string; RelPath: string }, roots: ScanRoot[]): Promise<{ Verdict: "ok" | "changed" | "vanished"; File: File | null }> {
     // The no-digest case: nothing recorded, nothing to verify.
     if (!record.QuickHash) {
-      return true;
+      // The file must still EXIST though — a vanished source with no recorded digest would
+      // otherwise sail into the move and fail mid-flight with a bridge error; the probe below
+      // is skipped for digest-less records, so the existence check runs here.
+      try {
+        const file = parent.ParentHandle ? await (await parent.ParentHandle.getFileHandle(parent.Name)).getFile() : roots[record.RootIdx]?.Granted ? await roots[record.RootIdx].Granted!.GetFile(parent.RelPath) : null;
+        return { Verdict: file ? "ok" : "vanished", File: file };
+      } catch {
+        return { Verdict: "vanished", File: null };
+      }
     }
     try {
       // The quick sample re-hash over the CURRENT bytes.
@@ -379,8 +432,11 @@ export const Executor = {
         const root = roots[record.RootIdx];
         file = root?.Granted ? await root.Granted.GetFile(parent.RelPath) : null;
       }
-      if (!file || file.size !== record.Size) {
-        return false;
+      if (!file) {
+        return { Verdict: "vanished", File: null };
+      }
+      if (file.size !== record.Size) {
+        return { Verdict: "changed", File: file };
       }
       // The digest check under EVERY quick algorithm: the recorded digest came from the SCAN's
       // configured algorithm (any of the eight in the registry), so a match under ANY of them
@@ -391,23 +447,23 @@ export const Executor = {
         try {
           const digest = await mod.HashQuick(file, algoId);
           if (digest === record.QuickHash) {
-            return true;
+            return { Verdict: "ok", File: file };
           }
         } catch {
           // An unavailable algorithm (a WASM failure) — the next candidate still gets its chance.
         }
       }
-      return false;
+      return { Verdict: "changed", File: file };
     } catch {
-      return false;
+      return { Verdict: "vanished", File: null };
     }
   },
 
   /** Execute the move disposition (with recovery manifest + logs; the dry-run renders the destination paths instead). */
-  async ExecuteMove(options: MoveOptions): Promise<{ OpId: string; Succeeded: number; Failed: number; ManifestOk: boolean; Cancelled: boolean; SucceededPaths: string[]; DryRunLines?: string[]; Reason?: string }> {
+  async ExecuteMove(options: MoveOptions): Promise<MoveOutcome> {
     // The browser-path destination guard (the native branch below needs no handle; a browser call without one is refused loudly instead of casting null into the executor — the old `null as unknown as FileSystemDirectoryHandle` call-site cast switched the type system off exactly where a real mismatch existed).
     if (!options.DestinationPath && !options.Destination) {
-      return { OpId: "", Succeeded: 0, Failed: options.Records.length, ManifestOk: false, Cancelled: false, SucceededPaths: [], Reason: "no destination was provided (the browser path needs a granted folder handle; the desktop path needs an absolute path)." };
+      return { OpId: "", Succeeded: 0, Failed: options.Records.length, Skipped: 0, ManifestOk: false, Cancelled: false, SucceededPaths: [], Reason: "no destination was provided (the browser path needs a granted folder handle; the desktop path needs an absolute path).", VanishedPaths: [] };
     }
     // The desktop native branch — an absolute destination path + the native-fs bridge moves every file over the OS paths (the input-grant desktop build whose staged files carry real disk locations).
     if (options.DestinationPath) {
@@ -455,7 +511,12 @@ export const Executor = {
     // The dry-run report FIRST — the exact destination paths, rendered WITHOUT a single side effect: no manifest write, no IndexedDB record, no directory creation (the old dry-run wrote the pre-move manifest and the Manifests record before returning, contradicting its own "without moving anything" promise).
     if (options.DryRun) {
       const dryRunLines: string[] = [];
-      for (const record of options.Records) {
+      for (let recordIdx = 0; recordIdx < options.Records.length; recordIdx += 1) {
+        // The cancel probe rides the dry run too (a huge tree's dry run was once an unstoppable block).
+        if (options.ShouldCancel?.()) {
+          break;
+        }
+        const record = options.Records[recordIdx];
         const parent = await Executor.ResolveParent(record, options.Roots);
         const rel = parent.RelPath.includes("/") ? parent.RelPath.slice(0, parent.RelPath.lastIndexOf("/") + 1) : "";
         const targetRel = options.StructureMode === "preserve" ? rel : "";
@@ -467,8 +528,9 @@ export const Executor = {
         } else {
           dryRunLines.push(`${record.Path} → ${destination.name}/${targetRel}${finalName}`);
         }
+        options.OnProgress?.(recordIdx + 1, options.Records.length, `${destination.name}/${targetRel}${finalName}`);
       }
-      return { OpId: opId, Succeeded: 0, Failed: 0, ManifestOk: true, Cancelled: false, SucceededPaths: [], DryRunLines: dryRunLines };
+      return { OpId: opId, Succeeded: 0, Failed: 0, Skipped: 0, ManifestOk: true, Cancelled: options.Records.length > 0 && dryRunLines.length < options.Records.length, SucceededPaths: [], DryRunLines: dryRunLines, VanishedPaths: [] };
     }
     const plannedSha = new Sha256();
     plannedSha.Update(JSON.stringify(planned));
@@ -484,6 +546,7 @@ export const Executor = {
       ApplicationVersion: APP_VERSION,
       OperationId: opId,
       CreatedAt: Date.now(),
+      Restored: 0,
       Mode: "MoveToFolder" as const,
       Destination: { Name: destination.name, StructureMode: options.StructureMode },
       SourceRoots: options.Roots.map((root, idx) => ({ Idx: idx, Name: root.Name })),
@@ -492,17 +555,23 @@ export const Executor = {
       Entries: planned,
     }, null, 2));
     if (!preManifestOk) {
-      return { OpId: opId, Succeeded: 0, Failed: options.Records.length, ManifestOk: false, Cancelled: false, SucceededPaths: [], Reason: "the recovery manifest could not be written to the destination — the move was refused before any file moved (re-grant the destination folder and try again)." };
+      return { OpId: opId, Succeeded: 0, Failed: options.Records.length, Skipped: 0, ManifestOk: false, Cancelled: false, SucceededPaths: [], Reason: "the recovery manifest could not be written to the destination — the move was refused before any file moved (re-grant the destination folder and try again).", VanishedPaths: [] };
     }
     // The pre-move manifest ALSO persists to IndexedDB (the Manifests store — the copy on disk and the copy in the browser survive different failure modes).
     try {
-      await PutRecord("Manifests", { Id: opId, OperationId: opId, WrittenAt: Date.now(), Manifest: { FormatVersion: 1, Application: APP_NAME, ApplicationVersion: APP_VERSION, OperationId: opId, CreatedAt: Date.now(), Mode: "MoveToFolder", Destination: { Name: destination.name, StructureMode: options.StructureMode }, SourceRoots: options.Roots.map((root, idx) => ({ Idx: idx, Name: root.Name })), Summary: { TotalFiles: options.Records.length, TotalBytes: options.Records.reduce((acc, r) => acc + r.Size, 0), Succeeded: 0, Failed: 0 }, ManifestSha256: plannedDigest, Entries: planned } });
+      await PutRecord("Manifests", { Id: opId, OperationId: opId, WrittenAt: Date.now(), Manifest: { FormatVersion: 1, Application: APP_NAME, ApplicationVersion: APP_VERSION, OperationId: opId, CreatedAt: Date.now(), Restored: 0, Mode: "MoveToFolder", Destination: { Name: destination.name, StructureMode: options.StructureMode }, SourceRoots: options.Roots.map((root, idx) => ({ Idx: idx, Name: root.Name })), Summary: { TotalFiles: options.Records.length, TotalBytes: options.Records.reduce((acc, r) => acc + r.Size, 0), Succeeded: 0, Failed: 0 }, ManifestSha256: plannedDigest, Entries: planned } });
     } catch {
       // The IndexedDB copy is best-effort — the on-disk manifest is the primary record.
     }
     let succeeded = 0;
     let failed = 0;
+    let skippedCount = 0;
+    const skipReasons = { Vanished: 0, Changed: 0, Conflict: 0, ReadOnly: 0 };
     let cancelled = false;
+    // The changed-source moves (the files that moved their CURRENT bytes — the toast names them so a "moved with fresh bytes" board never reads as a silent mismatch).
+    let movedChanged = 0;
+    // The vanished-source accumulator (stale rows — the caller prunes these too: they cannot be re-disposed, only re-scanned).
+    const vanishedPaths: string[] = [];
     // The succeeded-path accumulator (the caller prunes ONLY these from the results — the old caller pruned every selected record, so a failed, skipped or cancel-unreached file vanished from the table while still living on disk).
     const succeededPaths: string[] = [];
     // The destination-subdir memo (a repeated structure-mode dir resolves once, not per record).
@@ -532,20 +601,48 @@ export const Executor = {
         break;
       }
       const record = options.Records[recordIdx];
-      // The pre-removal source verification: a file that changed since the scan moves ONLY when its current bytes still match the recorded quick digest.
+      // The pre-removal source inspection: a VANISHED source is a deliberate skip (a stale row); a CHANGED source still moves — its CURRENT bytes carry a fresh size and a fresh full SHA-256 in the manifest, so the recovery contract stays verifiable and the user's explicit move intent is honored (the recorded scan-time bytes are never what lands).
       const parent = await Executor.ResolveParent(record, options.Roots);
       if (!parent.ParentHandle) {
-        // The read-only folder-input source cannot be moved in place — the export disposition is the supported path, so the entry fails loudly instead of silently copying and reporting success.
-        failed += 1;
-        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the source is a read-only folder-input file; use the export disposition instead.", NewPath: "" });
-        options.OnProgress?.(recordIdx + 1, options.Records.length, "(read-only source)");
+        // The two faces of a null parent handle: a genuine INPUT-mode root (read-only by design — the export disposition is the supported path, a deliberate skip NOT a failure) vs an FS-API root whose directory chain vanished since the scan (the parent walk's catch returns the same null — the record is STALE, not read-only, and its row prunes like any vanished source).
+        const isInputRoot = parent.Root?.Mode === "input";
+        skippedCount += 1;
+        if (isInputRoot) {
+          skipReasons.ReadOnly += 1;
+        } else {
+          skipReasons.Vanished += 1;
+          vanishedPaths.push(record.Path);
+        }
+        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: isInputRoot ? "Skipped — the source is a read-only folder-input file; use the export disposition instead." : "Skipped — the source's folder no longer exists (deleted or renamed since the scan); the results row was stale.", NewPath: "" });
+        options.OnProgress?.(recordIdx + 1, options.Records.length, isInputRoot ? "(read-only source)" : "(folder gone)");
         continue;
       }
-      if (!(await Executor.VerifySourceBeforeRemoval(record, parent, options.Roots))) {
-        failed += 1;
-        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the file changed since the scan (size or quick-digest mismatch); it was NOT moved.", NewPath: "" });
-        options.OnProgress?.(recordIdx + 1, options.Records.length, "(unchanged)");
+      const inspect = await Executor.InspectSourceBeforeRemoval(record, parent, options.Roots);
+      if (inspect.Verdict === "vanished") {
+        // A vanished file is a deliberate skip, never a failure (the VANISHED category names the stale-results story: an earlier disposition already took the file).
+        skippedCount += 1;
+        skipReasons.Vanished += 1;
+        vanishedPaths.push(record.Path);
+        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the source file is no longer in its folder (an earlier move, organization or restore already took it); the results row was stale.", NewPath: "" });
+        options.OnProgress?.(recordIdx + 1, options.Records.length, "(already gone)");
         continue;
+      }
+      // The changed-source verdict: the file MOVED anyway — its current bytes ride the move, with a fresh full SHA-256 and the CURRENT size in the entry (the scan-time digest describes bytes that no longer exist). MoveFile's copy-vs-source verification still guards a mid-write mutation.
+      let effectiveSha = record.FullHash ?? "";
+      let effectiveSize = record.Size;
+      let changedNote = "";
+      if (inspect.Verdict === "changed") {
+        movedChanged += 1;
+        if (inspect.File) {
+          effectiveSize = inspect.File.size;
+          try {
+            effectiveSha = await Executor.FileSha256(inspect.File, options.NativeLimitBytes ?? DEFAULT_NATIVE_LIMIT_BYTES, options.ChunkBytes ?? DEFAULT_CHUNK_BYTES);
+          } catch {
+            // The fresh digest failed — an empty digest still restores on the size check.
+            effectiveSha = "";
+          }
+        }
+        changedNote = "Moved the file's CURRENT bytes — it changed since the scan (size or quick-digest mismatch), so the entry carries the fresh size and a fresh SHA-256.";
       }
       // The destination relative path per structure mode.
       const rel = parent.RelPath.includes("/") ? parent.RelPath.slice(0, parent.RelPath.lastIndexOf("/") + 1) : "";
@@ -554,7 +651,9 @@ export const Executor = {
       const probeDir = await probeSubdir(targetRel);
       const finalName = probeDir ? await Executor.ResolveConflict(probeDir, record.Name, options.ConflictPolicy) : record.Name;
       if (!finalName) {
-        // The skipped-collision entry (the conflict policy's deliberate non-action — counts as neither succeeded nor failed).
+        // The skipped-collision entry (the conflict policy's deliberate non-action — counts as neither succeeded nor failed; the tally feeds the toast's reason breakdown).
+        skippedCount += 1;
+        skipReasons.Conflict += 1;
         entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: `Skipped — ${options.ConflictPolicy === "skip" ? "the destination already has a same-name file (skip policy)." : "the destination has 100 same-name collisions (the suffix cap)."}`, NewPath: "" });
         options.OnProgress?.(recordIdx + 1, options.Records.length, "(skipped — name conflict)");
         continue;
@@ -569,21 +668,23 @@ export const Executor = {
         options.OnProgress?.(recordIdx + 1, options.Records.length, "(destination refused)");
         continue;
       }
-      // The move (checksum-verified on the fallback path when the record carries a full digest).
-      const moveOutcome = await Executor.MoveFile(parent, destDir, finalName, record.FullHash ?? "", options.ChunkBytes ?? DEFAULT_CHUNK_BYTES);
+      // The move (checksum-verified on the fallback path when the record carries a full digest — a changed source verifies against its FRESH digest, never the stale scan-time one; the conflict policy rides the fallback's re-probe).
+      const moveOutcome = await Executor.MoveFile(parent, destDir, finalName, effectiveSha, options.ChunkBytes ?? DEFAULT_CHUNK_BYTES, options.ConflictPolicy);
       const statusOk = moveOutcome.Ok;
-      // The entry record (the move's OWN reason — never the generic permission line the old text hardwired).
+      // The FINAL name the write used (a conflict re-resolved between the plan and the write lands as "name (1).ext" — the manifest must record where the file REALLY went, or the restore hunts the planned name in vain; the native branch's FinalName contract, now shared).
+      const recordedName = statusOk ? (moveOutcome.FinalName ?? finalName) : finalName;
+      // The entry record (the move's OWN reason — never the generic permission line the old text hardwired). A changed-source move carries the fresh size, the fresh digest and the honest note.
       entries.push({
         OriginalPath: record.Path,
         OriginalRootName: parent.Root?.Name ?? "",
         OriginalRelPath: parent.RelPath,
-        NewRelPath: `${targetRel}${finalName}`,
-        Size: record.Size,
-        Sha256: record.FullHash ?? "",
+        NewRelPath: `${targetRel}${recordedName}`,
+        Size: effectiveSize,
+        Sha256: effectiveSha,
         Mtime: record.Mtime,
         Status: statusOk ? "OK" : "Failed",
-        Error: statusOk ? "" : moveOutcome.Reason || "The move failed.",
-        NewPath: `${destination.name}/${targetRel}${finalName}`,
+        Error: statusOk ? changedNote : moveOutcome.Reason || "The move failed.",
+        NewPath: `${destination.name}/${targetRel}${recordedName}`,
       });
       if (statusOk) {
         succeeded += 1;
@@ -598,6 +699,7 @@ export const Executor = {
       const attempted = new Set(entries.map((entry) => entry.OriginalPath));
       for (const record of options.Records) {
         if (!attempted.has(record.Path)) {
+          skippedCount += 1;
           entries.push({ OriginalPath: record.Path, OriginalRootName: options.Roots[record.RootIdx]?.Name ?? "", OriginalRelPath: record.Path.slice((options.Roots[record.RootIdx]?.Name ?? "").length + 1), NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the operation was cancelled before this file was attempted.", NewPath: "" });
         }
       }
@@ -616,6 +718,7 @@ export const Executor = {
       ApplicationVersion: APP_VERSION,
       OperationId: opId,
       CreatedAt: Date.now(),
+      Restored: 0,
       Mode: "MoveToFolder",
       Destination: { Name: destination.name, StructureMode: options.StructureMode },
       SourceRoots: options.Roots.map((root, idx) => ({ Idx: idx, Name: root.Name })),
@@ -646,11 +749,11 @@ export const Executor = {
     } catch {
       // The handle memory is best-effort — the recovery dialog still offers the manual grant path.
     }
-    return { OpId: opId, Succeeded: succeeded, Failed: failed, ManifestOk: manifestOk, Cancelled: cancelled, SucceededPaths: succeededPaths };
+    return { OpId: opId, Succeeded: succeeded, Failed: failed, Skipped: skippedCount, SkipReasons: skipReasons, MovedChanged: movedChanged, ManifestOk: manifestOk, Cancelled: cancelled, SucceededPaths: succeededPaths, VanishedPaths: vanishedPaths };
   },
 
   /** The desktop native move — every file moves across ABSOLUTE OS paths through the native-fs bridge (the input-grant desktop build stages real disk-backed files). The contract matches ExecuteMove: the pre-move manifest, the dry-run report, the per-entry truth, the checksum-protected recovery file, the logs and the audit record — plus the roots' and the destination's absolute paths recorded INTO the manifest (the restore's remembered folders). */
-  async ExecuteMoveNative(options: MoveOptions, destinationPath: string, destinationName: string, bridge: NonNullable<ReturnType<typeof GetDesktopBridge>>): Promise<{ OpId: string; Succeeded: number; Failed: number; ManifestOk: boolean; Cancelled: boolean; SucceededPaths: string[]; DryRunLines?: string[]; Reason?: string }> {
+  async ExecuteMoveNative(options: MoveOptions, destinationPath: string, destinationName: string, bridge: NonNullable<ReturnType<typeof GetDesktopBridge>>): Promise<MoveOutcome> {
     // The operation identity.
     const opId = MakeOpId();
     // The entry accumulator.
@@ -675,29 +778,56 @@ export const Executor = {
       const rel = parent.RelPath.includes("/") ? parent.RelPath.slice(0, parent.RelPath.lastIndexOf("/") + 1) : "";
       return options.StructureMode === "preserve" ? rel : "";
     };
-    // The dry-run report FIRST — the exact destination paths, rendered WITHOUT a single side effect. The name conflicts resolve through the SAME existence probe the real native move uses (the preview used to print the un-suffixed name while the main process's mover resolved "name (1).ext" — the dry-run lied about the destination).
+    // The dry-run report FIRST — the exact destination paths, rendered WITHOUT a single side effect, under the REQUESTED conflict policy (the old preview always walked suffix candidates: a "skip" run previewed a move the real run never performed, and an "overwrite" run previewed a suffix the real run never minted). The cancel probe and the progress callback ride the same loop as the real run (a 100k-record dry run was once an unstoppable, progress-free block).
     if (options.DryRun) {
       const dryRunLines: string[] = [];
-      for (const record of options.Records) {
+      for (let recordIdx = 0; recordIdx < options.Records.length; recordIdx += 1) {
+        if (options.ShouldCancel?.()) {
+          break;
+        }
+        const record = options.Records[recordIdx];
         const targetRel = await targetRelOf(record);
-        // The suffix probe (a read-only pathExists chain — nothing is created).
+        // The policy-resolved name (a read-only pathExists probe — nothing is created).
         let finalName = record.Name;
-        if (bridge.pathExists) {
+        let skippedLine = false;
+        let nameFound = false;
+        if (options.ConflictPolicy === "overwrite" || !bridge.pathExists) {
+          finalName = record.Name;
+        } else {
           const dot = record.Name.lastIndexOf(".");
           const stem = dot > 0 ? record.Name.slice(0, dot) : record.Name;
           const ext = dot > 0 ? record.Name.slice(dot) : "";
-          for (let attempt = 0; attempt < 100; attempt += 1) {
+          for (let attempt = 0; attempt <= 100; attempt += 1) {
             const candidate = attempt === 0 ? record.Name : `${stem} (${attempt})${ext}`;
-            const probe = await bridge.pathExists(`${destinationPath}/${targetRel}${candidate}`);
-            if (!(probe.Ok === true && probe.Exists === true)) {
+            let probe: { Ok: boolean; Exists?: boolean } | null = null;
+            try {
+              probe = await bridge.pathExists(`${destinationPath}/${targetRel}${candidate}`);
+            } catch {
+              probe = null;
+            }
+            if (!(probe && probe.Ok === true && probe.Exists === true)) {
               finalName = candidate;
+              nameFound = true;
+              break;
+            }
+            if (options.ConflictPolicy === "skip" && attempt === 0) {
+              skippedLine = true;
               break;
             }
           }
         }
-        dryRunLines.push(`${record.Path} → ${destinationName}/${targetRel}${finalName}`);
+        // The suffix-cap exhaustion (every candidate name taken): the real move answers Skipped — the dry run must not print a move into an occupied name.
+        if (!nameFound && options.ConflictPolicy === "suffix") {
+          skippedLine = true;
+        }
+        if (skippedLine) {
+          dryRunLines.push(`${record.Path} — SKIPPED (the destination already has a same-name file under the skip policy — nothing moves)`);
+        } else {
+          dryRunLines.push(`${record.Path} → ${destinationName}/${targetRel}${finalName}`);
+        }
+        options.OnProgress?.(recordIdx + 1, options.Records.length, `${destinationName}/${targetRel}${finalName}`);
       }
-      return { OpId: opId, Succeeded: 0, Failed: 0, ManifestOk: true, Cancelled: false, SucceededPaths: [], DryRunLines: dryRunLines };
+      return { OpId: opId, Succeeded: 0, Failed: 0, Skipped: 0, ManifestOk: true, Cancelled: options.Records.length > 0 && dryRunLines.length < options.Records.length, SucceededPaths: [], DryRunLines: dryRunLines, VanishedPaths: [] };
     }
     // The roots' recorded absolute paths (the restore's remembered folders — one entry per granted root that carries one).
     const rootOsPaths = options.Roots.map((root, idx) => ({ Idx: idx, Name: root.Name, OsPath: root.Granted?.OsPath ?? "" })).filter((entry) => entry.OsPath !== "");
@@ -720,13 +850,15 @@ export const Executor = {
     plannedSha.Update(JSON.stringify(destinationName));
     plannedSha.Update(JSON.stringify(options.Roots.map((root) => root.Name)));
     const plannedDigest = plannedSha.Digest();
-    const preManifest = { FormatVersion: 1, Application: APP_NAME, ApplicationVersion: APP_VERSION, OperationId: opId, CreatedAt: Date.now(), Mode: "MoveToFolder" as const, Destination: { Name: destinationName, StructureMode: options.StructureMode }, DestinationOsPath: destinationPath, SourceRoots: options.Roots.map((root, idx) => ({ Idx: idx, Name: root.Name })), RootOsPaths: rootOsPaths, Summary: { TotalFiles: options.Records.length, TotalBytes: options.Records.reduce((acc, r) => acc + r.Size, 0), Succeeded: 0, Failed: 0 }, ManifestSha256: plannedDigest, Entries: planned };
-    if (bridge.writeTextFile) {
-      // The native crash marker is CHECKED like the browser one (a refused write aborts before the first move).
-      const nativePreOk = await bridge.writeTextFile(destinationPath, `${opId}.recovery`, JSON.stringify(preManifest, null, 2));
-      if (!(nativePreOk && nativePreOk.Ok)) {
-        return { OpId: opId, Succeeded: 0, Failed: options.Records.length, ManifestOk: false, Cancelled: false, SucceededPaths: [], Reason: `the recovery manifest could not be written to the destination (${(nativePreOk as { Reason?: string } | undefined)?.Reason ?? "the write was refused"}) — the move was refused before any file moved.` };
-      }
+    const preManifest = { FormatVersion: 1, Application: APP_NAME, ApplicationVersion: APP_VERSION, OperationId: opId, CreatedAt: Date.now(), Restored: 0 as 0 | 1, Mode: "MoveToFolder" as const, Destination: { Name: destinationName, StructureMode: options.StructureMode }, DestinationOsPath: destinationPath, SourceRoots: options.Roots.map((root, idx) => ({ Idx: idx, Name: root.Name })), RootOsPaths: rootOsPaths, Summary: { TotalFiles: options.Records.length, TotalBytes: options.Records.reduce((acc, r) => acc + r.Size, 0), Succeeded: 0, Failed: 0 }, ManifestSha256: plannedDigest, Entries: planned };
+    // The manifest-writer gate: a bridge that CANNOT write the recovery manifest refuses the move before any file moves (the same contract the browser branch carries — the old optional check silently proceeded with zero manifests anywhere when an older preload lacked the method).
+    if (!bridge.writeTextFile) {
+      return { OpId: opId, Succeeded: 0, Failed: options.Records.length, Skipped: 0, ManifestOk: false, Cancelled: false, SucceededPaths: [], Reason: "the desktop bridge cannot write the recovery manifest (writeTextFile is missing — update the app) — the move was refused before any file moved.", VanishedPaths: [] };
+    }
+    // The native crash marker is CHECKED like the browser one (a refused write aborts before the first move).
+    const nativePreOk = await bridge.writeTextFile(destinationPath, `${opId}.recovery`, JSON.stringify(preManifest, null, 2));
+    if (!(nativePreOk && nativePreOk.Ok)) {
+      return { OpId: opId, Succeeded: 0, Failed: options.Records.length, Skipped: 0, ManifestOk: false, Cancelled: false, SucceededPaths: [], Reason: `the recovery manifest could not be written to the destination (${(nativePreOk as { Reason?: string } | undefined)?.Reason ?? "the write was refused"}) — the move was refused before any file moved.`, VanishedPaths: [] };
     }
     // The pre-move manifest ALSO persists to IndexedDB (the Manifests store — the copy in the browser survives the destination folder).
     try {
@@ -736,8 +868,13 @@ export const Executor = {
     }
     let succeeded = 0;
     let failed = 0;
+    let skippedCount = 0;
+    const skipReasons = { Vanished: 0, Changed: 0, Conflict: 0, ReadOnly: 0 };
     let cancelled = false;
+    // The changed-source moves (the same fresh-bytes board the browser path carries).
+    let movedChanged = 0;
     const succeededPaths: string[] = [];
+    const vanishedPaths: string[] = [];
     // The per-record native move.
     for (let recordIdx = 0; recordIdx < options.Records.length; recordIdx += 1) {
       // The rate-limit gate: the cancel probe stops at the NEXT file (the finished files stay moved; the manifest carries the truth).
@@ -746,13 +883,39 @@ export const Executor = {
         break;
       }
       const record = options.Records[recordIdx];
-      // The pre-removal source verification: a file that changed since the scan moves ONLY when its current bytes still match the recorded quick digest.
+      // The pre-removal source inspection: a VANISHED source is a deliberate skip (the stale-row contract); a CHANGED source still moves — the manifest entry records the CURRENT size and a fresh SHA-256 instead of the scan-time lie.
       const parent = await Executor.ResolveParent(record, options.Roots);
-      if (!(await Executor.VerifySourceBeforeRemoval(record, parent, options.Roots))) {
-        failed += 1;
-        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the file changed since the scan (size or quick-digest mismatch); it was NOT moved.", NewPath: "" });
-        options.OnProgress?.(recordIdx + 1, options.Records.length, "(unchanged)");
+      const inspect = await Executor.InspectSourceBeforeRemoval(record, parent, options.Roots);
+      if (inspect.Verdict === "vanished") {
+        // A vanished file is a deliberate SKIP, never a failure (the browser branch carries the
+        // same contract — the native branch used to inflate Failed with every skip, so the toast
+        // reported "57 failed" for an operation where nothing failed: the files had already been
+        // moved by the organizer between the scan and the disposition). The VANISHED category
+        // (the source no longer resolves at all) names the real story: an earlier move, organize
+        // or restore already took the file — the results row under it is stale.
+        skippedCount += 1;
+        skipReasons.Vanished += 1;
+        vanishedPaths.push(record.Path);
+        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the source file is no longer in its folder (an earlier move, organization or restore already took it); the results row was stale.", NewPath: "" });
+        options.OnProgress?.(recordIdx + 1, options.Records.length, "(already gone)");
         continue;
+      }
+      // The changed-source stamps: the CURRENT size + a fresh full SHA-256 (the recorded digest describes bytes that no longer exist).
+      let effectiveSha = record.FullHash ?? "";
+      let effectiveSize = record.Size;
+      let changedNote = "";
+      if (inspect.Verdict === "changed") {
+        movedChanged += 1;
+        if (inspect.File) {
+          effectiveSize = inspect.File.size;
+          try {
+            effectiveSha = await Executor.FileSha256(inspect.File, options.NativeLimitBytes ?? DEFAULT_NATIVE_LIMIT_BYTES, options.ChunkBytes ?? DEFAULT_CHUNK_BYTES);
+          } catch {
+            // The fresh digest failed — an empty digest still restores on the size check.
+            effectiveSha = "";
+          }
+        }
+        changedNote = "Moved the file's CURRENT bytes — it changed since the scan (size or quick-digest mismatch), so the entry carries the fresh size and a fresh SHA-256.";
       }
       // The source's absolute disk path.
       const srcPath = await resolveOsPathOf(record);
@@ -764,9 +927,17 @@ export const Executor = {
       }
       // The target relative path (the main process creates the chain and resolves the conflict policy).
       const targetRel = await targetRelOf(record);
-      const moveOutcome = await bridge.moveFile(srcPath, destinationPath, `${targetRel}${record.Name}`, options.ConflictPolicy);
+      // The per-record bridge isolation: an IPC rejection (a dead shell process, a dropped channel) settles THIS record as a failure instead of rejecting the whole loop mid-flight — the browser loop carries the same per-step isolation, and 200 already-moved files once ended with no manifest, no audit and a rejected promise.
+      let moveOutcome: { Ok: boolean; FinalName?: string; Reason?: string; Skipped?: boolean };
+      try {
+        moveOutcome = await bridge.moveFile(srcPath, destinationPath, `${targetRel}${record.Name}`, options.ConflictPolicy);
+      } catch (bridgeError) {
+        moveOutcome = { Ok: false, Reason: `the desktop bridge call failed (${String((bridgeError as Error)?.message ?? bridgeError)})` };
+      }
       // The skipped-collision entry (the conflict policy's deliberate non-action — the main process already named the exact reason).
       if (!moveOutcome.Ok && moveOutcome.Skipped) {
+        skippedCount += 1;
+        skipReasons.Conflict += 1;
         entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: `Skipped — ${moveOutcome.Reason ?? "the destination already has a same-name file."}`, NewPath: "" });
         options.OnProgress?.(recordIdx + 1, options.Records.length, "(skipped — name conflict)");
         continue;
@@ -777,11 +948,11 @@ export const Executor = {
         OriginalRootName: parent.Root?.Name ?? "",
         OriginalRelPath: parent.RelPath,
         NewRelPath: `${targetRel}${finalName}`,
-        Size: record.Size,
-        Sha256: record.FullHash ?? "",
+        Size: effectiveSize,
+        Sha256: effectiveSha,
         Mtime: record.Mtime,
         Status: moveOutcome.Ok ? "OK" : "Failed",
-        Error: moveOutcome.Ok ? "" : moveOutcome.Reason || "The move failed.",
+        Error: moveOutcome.Ok ? changedNote : moveOutcome.Reason || "The move failed.",
         NewPath: `${destinationName}/${targetRel}${finalName}`,
       });
       if (moveOutcome.Ok) {
@@ -797,6 +968,7 @@ export const Executor = {
       const attempted = new Set(entries.map((entry) => entry.OriginalPath));
       for (const record of options.Records) {
         if (!attempted.has(record.Path)) {
+          skippedCount += 1;
           entries.push({ OriginalPath: record.Path, OriginalRootName: options.Roots[record.RootIdx]?.Name ?? "", OriginalRelPath: record.Path.slice((options.Roots[record.RootIdx]?.Name ?? "").length + 1), NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the operation was cancelled before this file was attempted.", NewPath: "" });
         }
       }
@@ -814,6 +986,7 @@ export const Executor = {
       ApplicationVersion: APP_VERSION,
       OperationId: opId,
       CreatedAt: Date.now(),
+      Restored: 0,
       Mode: "MoveToFolder",
       Destination: { Name: destinationName, StructureMode: options.StructureMode },
       DestinationOsPath: destinationPath,
@@ -829,6 +1002,12 @@ export const Executor = {
       const written = await bridge.writeTextFile(destinationPath, `${opId}.recovery`, JSON.stringify(manifest, null, 2));
       manifestOk = written.Ok === true;
     }
+    // The FINAL manifest also persists to IndexedDB (the Manifests store — the on-disk copy and the browser copy survive different failure modes; the store once held only the stale pre-move crash marker forever).
+    try {
+      await PutRecord("Manifests", { Id: opId, OperationId: opId, WrittenAt: Date.now(), Manifest: manifest });
+    } catch (manifestStoreError) {
+      Logger.Warn("The final recovery manifest could not be persisted to the browser store", String((manifestStoreError as Error)?.message ?? manifestStoreError));
+    }
     // The human + machine logs (the same destination folder the manifest lands in).
     const logText = entries.map((entry) => `${entry.Status.padEnd(8)} ${entry.OriginalPath} → ${entry.NewPath || "(skipped)"}`).join("\n");
     if (bridge.writeTextFile) {
@@ -838,10 +1017,11 @@ export const Executor = {
     // The operations audit record.
     try {
       await RecordOperation({ OpId: opId, Kind: "MoveToFolder", CreatedAt: Date.now(), TotalFiles: options.Records.length, TotalBytes: options.Records.reduce((acc, r) => acc + r.Size, 0), Succeeded: succeeded, Failed: failed, Destination: destinationName });
-    } catch {
-      // The audit write is best-effort — the move toast stays truthful about the files.
+    } catch (auditError) {
+      // The audit write failure is NAMED, never silent (a destructive operation with no audit record is a contract break — the quota exhaustion that causes it stays visible in the log).
+      Logger.Warn("The operations audit record could not be written (the move itself succeeded)", String((auditError as Error)?.message ?? auditError));
     }
-    return { OpId: opId, Succeeded: succeeded, Failed: failed, ManifestOk: manifestOk, Cancelled: cancelled, SucceededPaths: succeededPaths };
+    return { OpId: opId, Succeeded: succeeded, Failed: failed, Skipped: skippedCount, SkipReasons: skipReasons, MovedChanged: movedChanged, ManifestOk: manifestOk, Cancelled: cancelled, SucceededPaths: succeededPaths, VanishedPaths: vanishedPaths };
   },
 
   /** The desktop-bridge OS-trash probe: the Electron shell exposes window.dupexamDesktop.trashFile — the OS trash (Finder/Explorer/Trash) replaces the .dupexam-trash folder WHENEVER the renderer's File objects resolve to a real OS path through the preload's webUtils bridge (the File.path property was removed in Electron 32, so the old property read always returned undefined; plain browser File objects have no OS path either, so the .dupexam-trash fallback is the honest expectation there). */
@@ -870,7 +1050,7 @@ export const Executor = {
   },
 
   /** Execute the app-trash disposition (NOT recoverable; the desktop build routes to the OS trash when its bridge exists). */
-  async ExecuteTrash(options: TrashOptions): Promise<{ OpId: string; Succeeded: number; Failed: number; Cancelled: boolean; SucceededPaths: string[]; DryRunLines?: string[] }> {
+  async ExecuteTrash(options: TrashOptions): Promise<{ OpId: string; Succeeded: number; Failed: number; Cancelled: boolean; SucceededPaths: string[]; VanishedPaths?: string[]; DryRunLines?: string[] }> {
     // The operation identity.
     const opId = MakeOpId();
     // The dry-run report: the exact trash destinations, rendered without moving anything (the bridge EXISTENCE decides the destination text — never the destructive call itself).
@@ -892,6 +1072,7 @@ export const Executor = {
     let failed = 0;
     let cancelled = false;
     const succeededPaths: string[] = [];
+    const vanishedPaths: string[] = [];
     const lines: string[] = [];
     // The .dupexam-trash fallback (the browser path) — created LAZILY on the first record that actually needs it (the desktop OS-trash path never touches it; a cancel at record 0 or an all-OS-trash run no longer strands an empty .dupexam-trash/OP-… tree in the user's root).
     let trashDir: FileSystemDirectoryHandle | null = null;
@@ -907,10 +1088,14 @@ export const Executor = {
       // The desktop OS-trash attempt FIRST — an input-mode root inside the desktop build carries real disk paths through the bridge (the OS trash wins over every fallback before the read-only gate can reject the input source).
       const desktopBridge = GetDesktopBridge();
       if (desktopBridge?.trashFile) {
-        if (!(await Executor.VerifySourceBeforeRemoval(record, parent, options.Roots))) {
-          failed += 1;
-          lines.push(`FAILED ${record.Path} — the file changed since the scan; it was NOT trashed.`);
-          options.OnProgress?.(recordIdx + 1, osTargets.length, "(unchanged)");
+        const osVerify = await Executor.VerifySourceBeforeRemoval(record, parent, options.Roots);
+        if (osVerify !== "ok") {
+          // A changed or vanished file is a deliberate SKIP, never a failure (the same contract the move branches carry — the count must not read as an error when the file simply changed on disk). A VANISHED source means an earlier disposition already took the file — the line names the stale row and the prune set carries it.
+          lines.push(`SKIPPED ${record.Path} — ${osVerify === "vanished" ? "the file is already gone from the tree (an earlier move, organization or restore took it); the results row was stale" : "the file changed since the scan"}; it was NOT trashed.`);
+          if (osVerify === "vanished") {
+            vanishedPaths.push(record.Path);
+          }
+          options.OnProgress?.(recordIdx + 1, osTargets.length, osVerify === "vanished" ? "(already gone)" : "(changed)");
           continue;
         }
         const osOk = await Executor.TrashToOs(record, options.Roots);
@@ -944,15 +1129,31 @@ export const Executor = {
           continue;
         }
       }
-      if (!(await Executor.VerifySourceBeforeRemoval(record, parent, options.Roots))) {
-        failed += 1;
-        lines.push(`FAILED ${record.Path} — the file changed since the scan; it was NOT trashed.`);
-        options.OnProgress?.(recordIdx + 1, osTargets.length, "(unchanged)");
+      const browserTrashVerify = await Executor.VerifySourceBeforeRemoval(record, parent, options.Roots);
+      if (browserTrashVerify !== "ok") {
+        // A changed or vanished file is a deliberate SKIP, never a failure (the same contract every other disposition branch carries). A VANISHED source names the stale row and joins the prune set.
+        lines.push(`SKIPPED ${record.Path} — ${browserTrashVerify === "vanished" ? "the file is already gone from the tree (an earlier disposition took it); the results row was stale" : "the file changed since the scan"}; it was NOT trashed.`);
+        if (browserTrashVerify === "vanished") {
+          vanishedPaths.push(record.Path);
+        }
+        options.OnProgress?.(recordIdx + 1, osTargets.length, browserTrashVerify === "vanished" ? "(already gone)" : "(changed)");
         continue;
       }
-      // The .dupexam-trash move (structure preserved).
+      // The .dupexam-trash move (structure preserved). The nested subdir chain carries the SAME per-record isolation the trash-root creation carries (an unguarded EnsureSubDir once rejected the whole loop mid-run, leaving records 1-2 in the trash with no audit record).
       const rel = parent.RelPath.includes("/") ? parent.RelPath.slice(0, parent.RelPath.lastIndexOf("/") + 1) : "";
-      const destDir = trashDir && rel ? await Executor.EnsureSubDir(trashDir, rel) : trashDir;
+      let destDir: FileSystemDirectoryHandle | null = null;
+      if (trashDir && rel) {
+        try {
+          destDir = await Executor.EnsureSubDir(trashDir, rel);
+        } catch (subdirError) {
+          failed += 1;
+          lines.push(`FAILED ${record.Path} — the trash folder could not be created (${(subdirError as Error)?.message ?? "error"}).`);
+          options.OnProgress?.(recordIdx + 1, osTargets.length, "(trash folder refused)");
+          continue;
+        }
+      } else {
+        destDir = trashDir;
+      }
       // The conflict-resolved final name (resolved once — the old line resolved it twice per file).
       const finalName = destDir ? await Executor.ResolveConflict(destDir, record.Name, "suffix") : null;
       const trashOutcome = destDir && finalName ? await Executor.MoveFile(parent, destDir, finalName, record.FullHash ?? "", options.ChunkBytes ?? DEFAULT_CHUNK_BYTES) : { Ok: false, Reason: "no trash destination" };
@@ -993,11 +1194,11 @@ export const Executor = {
     } catch {
       // The audit write is best-effort — the files are ALREADY moved/trashed/deleted when it fails; a storage error must not flip the disposition's own outcome (the trash toast stays truthful).
     }
-    return { OpId: opId, Succeeded: succeeded, Failed: failed, Cancelled: cancelled, SucceededPaths: succeededPaths };
+    return { OpId: opId, Succeeded: succeeded, Failed: failed, Cancelled: cancelled, SucceededPaths: succeededPaths, VanishedPaths: vanishedPaths };
   },
 
   /** Execute the permanent delete disposition (NOT recoverable). */
-  async ExecuteDelete(options: DeleteOptions): Promise<{ OpId: string; Succeeded: number; Failed: number; Cancelled: boolean; SucceededPaths: string[]; DryRunLines?: string[] }> {
+  async ExecuteDelete(options: DeleteOptions): Promise<{ OpId: string; Succeeded: number; Failed: number; Cancelled: boolean; SucceededPaths: string[]; VanishedPaths?: string[]; DryRunLines?: string[] }> {
     // The operation identity.
     const opId = MakeOpId();
     // The dry-run report: the exact removal list, rendered without deleting anything.
@@ -1008,6 +1209,7 @@ export const Executor = {
     let failed = 0;
     let cancelled = false;
     const succeededPaths: string[] = [];
+    const vanishedPaths: string[] = [];
     const lines: string[] = [];
     for (let recordIdx = 0; recordIdx < options.Records.length; recordIdx += 1) {
       // The rate-limit gate.
@@ -1019,10 +1221,14 @@ export const Executor = {
       // The parent resolution.
       const parent = await Executor.ResolveParent(record, options.Roots);
       // The pre-removal source verification (a changed file never deletes silently).
-      if (!(await Executor.VerifySourceBeforeRemoval(record, parent, options.Roots))) {
-        failed += 1;
-        lines.push(`FAILED ${record.Path} — the file changed since the scan; it was NOT deleted.`);
-        options.OnProgress?.(recordIdx + 1, options.Records.length, "(unchanged)");
+      const delVerify = await Executor.VerifySourceBeforeRemoval(record, parent, options.Roots);
+      if (delVerify !== "ok") {
+        // A changed or vanished file is a deliberate SKIP, never a failure (the same contract every other disposition branch carries). A VANISHED source names the stale row and joins the prune set.
+        lines.push(`SKIPPED ${record.Path} — ${delVerify === "vanished" ? "the file is already gone from the tree (an earlier disposition took it); the results row was stale" : "the file changed since the scan"}; it was NOT deleted.`);
+        if (delVerify === "vanished") {
+          vanishedPaths.push(record.Path);
+        }
+        options.OnProgress?.(recordIdx + 1, options.Records.length, delVerify === "vanished" ? "(already gone)" : "(changed)");
         continue;
       }
       // The desktop native deletion FIRST — an input-mode root inside the desktop build carries real disk paths through the bridge (the read-only gate below never rejects an input source there).
@@ -1034,7 +1240,7 @@ export const Executor = {
         let osPath = root?.Granted?.OsPath && rel ? `${root.Granted.OsPath}/${rel}` : "";
         if (!osPath) {
           const file = root?.Granted && rel ? await root.Granted.GetFile(rel) : null;
-          osPath = file ? desktopBridge.resolveOsPath(file) : "";
+          osPath = file && typeof desktopBridge.resolveOsPath === "function" ? desktopBridge.resolveOsPath(file) : "";
         }
         if (!osPath) {
           failed += 1;
@@ -1042,7 +1248,13 @@ export const Executor = {
           options.OnProgress?.(recordIdx + 1, options.Records.length, "(no disk path)");
           continue;
         }
-        const outcome = await desktopBridge.deleteFile(osPath);
+        // The per-record bridge isolation (a rejected IPC once aborted the delete loop mid-flight with no audit record).
+        let outcome: { Ok: boolean; Reason?: string };
+        try {
+          outcome = await desktopBridge.deleteFile(osPath);
+        } catch (bridgeError) {
+          outcome = { Ok: false, Reason: `the desktop bridge call failed (${String((bridgeError as Error)?.message ?? bridgeError)})` };
+        }
         if (outcome.Ok) {
           succeeded += 1;
           succeededPaths.push(record.Path);
@@ -1092,7 +1304,7 @@ export const Executor = {
     } catch {
       // The audit write is best-effort — the files are ALREADY moved/trashed/deleted when it fails; a storage error must not flip the disposition's own outcome (the delete toast stays truthful).
     }
-    return { OpId: opId, Succeeded: succeeded, Failed: failed, Cancelled: cancelled, SucceededPaths: succeededPaths };
+    return { OpId: opId, Succeeded: succeeded, Failed: failed, Cancelled: cancelled, SucceededPaths: succeededPaths, VanishedPaths: vanishedPaths };
   },
 
   /** The Firefox/Safari degradation (no FS API): bundle the selected files as ONE ZIP archive (copies, the browser's single save flow — no throttled per-file anchor burst) plus the recovery manifest and the operation logs inside it — the source folder is never modified. The optional DEFLATE pass (when the browser exposes CompressionStream) and the sidecar .sha256 checksum file ride along. */
@@ -1131,10 +1343,20 @@ export const Executor = {
             entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: `Skipped — the file grew to ${bytes.byteLength.toLocaleString()} bytes since the scan and no longer fits the 2 GiB archive budget.`, NewPath: "" });
             continue;
           }
+          // The ACTUAL-bytes digest (the manifest once stamped the scan-time SHA-256 over whatever bytes landed in the archive — a file edited after the scan shipped a manifest that lied about its own contents). The digest derives from the bytes that are actually zipped; a known FullHash that disagrees marks the entry Failed instead.
+          const actualSha = new Sha256();
+          actualSha.Update(bytes);
+          const digestHex = actualSha.Digest();
+          const recordedSha = record.FullHash ?? "";
+          if (recordedSha && recordedSha !== digestHex) {
+            failed += 1;
+            entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: "", Size: record.Size, Sha256: recordedSha, Mtime: record.Mtime, Status: "Failed", Error: "The file changed since the scan (its bytes no longer match the recorded SHA-256) — it was NOT archived.", NewPath: "" });
+            continue;
+          }
           budgetUsed += bytes.byteLength;
           members.push({ Path: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Data: bytes, Deflate: options.Deflate });
           succeeded += 1;
-          entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "OK", Error: "", NewPath: `ZIP ${opId}: files/${root?.Name ?? "root"}/${rel}` });
+          entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Size: bytes.byteLength, Sha256: digestHex, Mtime: record.Mtime, Status: "OK", Error: "", NewPath: `ZIP ${opId}: files/${root?.Name ?? "root"}/${rel}` });
         } catch {
           failed += 1;
           entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Failed", Error: "The copy could not be read for the archive.", NewPath: "" });
@@ -1179,444 +1401,5 @@ export const Executor = {
   },
 };
 
-/** The recovery engine (the restore path). */
-export const RecoveryEngine = {
-  /** Load and validate a recovery manifest from text. */
-  LoadText(text: string): RecoveryManifest | null {
-    // The guarded parse.
-    try {
-      const data = JSON.parse(text) as RecoveryManifest;
-      if (data.Application !== APP_NAME || data.FormatVersion !== 1) {
-        return null;
-      }
-      // The status union gate (a hand-edited manifest with a bogus status would silently restore).
-      const validStatuses = new Set(["OK", "Failed", "Skipped"]);
-      if (!Array.isArray(data.Entries) || data.Entries.some((entry) => !entry || typeof entry.OriginalPath !== "string" || !validStatuses.has(entry.Status))) {
-        return null;
-      }
-      // The entry + summary + destination + roots checksum verification (the writer's four-block digest).
-      const sha = new Sha256();
-      sha.Update(JSON.stringify(data.Entries));
-      sha.Update(JSON.stringify(data.Summary));
-      sha.Update(JSON.stringify(data.Destination?.Name ?? ""));
-      sha.Update(JSON.stringify(data.SourceRoots?.map((root) => root.Name) ?? []));
-      if (sha.Digest() !== data.ManifestSha256) {
-        return null;
-      }
-      return data;
-    } catch {
-      return null;
-    }
-  },
-
-  /** Restore every OK entry back to its original root path. The root map is keyed by granted
-   * name; a SOURCE lookup resolves through the entry's OriginalRootName, a DESTINATION lookup
-   * (where the moved files physically live now) resolves through the entry's NewPath prefix —
-   * the destination name is not necessarily any original root name, so the restore first tries
-   * the same-named grant and then ANY granted root whose walk finds the new relative path. The
-   * moved file is checksum-reverified; the conflict policy is suffix (never a silent overwrite).
-   * The restored file's mtime is VERIFIED against the manifest entry (the copy path cannot set
-   * mtimes through the browser — a drift is REPORTED, never hidden). The restore is IDEMPOTENT:
-   * when the moved file is gone but the original path already holds a file of the same size (and
-   * checksum when the manifest carries one), the entry settles as OK "already restored" instead
-   * of failing — re-running a finished restore reports a clean board. Every failure names its
-   * exact reason (vanished source, missing grant, permission, checksum) — never one generic line. */
-  async Restore(manifest: RecoveryManifest, rootMap: Map<string, FileSystemDirectoryHandle>): Promise<{ Succeeded: number; Failed: number; Lines: string[]; Report: { Path: string; Line: string; Ok: boolean }[] }> {
-    // The case-insensitive root resolver (the map itself keeps the granted spellings; every lookup normalizes — the same PHOTOS/Photos contract ValidateRecoveryRoots carries).
-    const rootByLower = new Map([...rootMap.entries()].map(([name, handle]) => [name.toLowerCase(), handle]));
-    const ResolveRoot = (name: string): FileSystemDirectoryHandle | undefined => rootByLower.get((name ?? "").toLowerCase());
-    // The counters.
-    let succeeded = 0;
-    let failed = 0;
-    let skipped = 0;
-    const lines: string[] = [];
-    // The structured report entries (built alongside the lines — no log-line re-parsing).
-    const report: { Path: string; Line: string; Ok: boolean }[] = [];
-    // The outcome emitter (one line + one report entry per settled entry).
-    const settle = (path: string, ok: boolean, line: string) => {
-      lines.push(line);
-      report.push({ Path: path, Line: line, Ok: ok });
-      if (ok) {
-        succeeded += 1;
-      } else {
-        failed += 1;
-      }
-    };
-    // The granted-root cache of walked subdirectories (a granted root → its resolved dirs).
-    const dirCache = new Map<FileSystemDirectoryHandle, Map<string, FileSystemDirectoryHandle | null>>();
-    // Resolve a subdirectory chain below a granted root, caching failures (null) and successes.
-    const resolveDir = async (root: FileSystemDirectoryHandle, rel: string): Promise<FileSystemDirectoryHandle | null> => {
-      // The per-root cache.
-      let cache = dirCache.get(root);
-      if (!cache) {
-        cache = new Map();
-        dirCache.set(root, cache);
-      }
-      const hit = cache.get(rel);
-      if (hit !== undefined) {
-        return hit;
-      }
-      let dir: FileSystemDirectoryHandle = root;
-      let ok = true;
-      for (const part of rel.split("/").filter(Boolean)) {
-        try {
-          dir = await dir.getDirectoryHandle(part);
-        } catch {
-          ok = false;
-          break;
-        }
-      }
-      cache.set(rel, ok ? dir : null);
-      return ok ? dir : null;
-    };
-    // Resolve the file's parent directory + name below a granted root AND verify the file itself exists.
-    const resolveFileDir = async (root: FileSystemDirectoryHandle, relPath: string): Promise<{ dir: FileSystemDirectoryHandle; name: string } | null> => {
-      // The relative decomposition.
-      const parts = relPath.split("/").filter(Boolean);
-      const name = parts.pop() ?? "";
-      if (!name) {
-        return null;
-      }
-      const dir = await resolveDir(root, parts.join("/"));
-      if (!dir) {
-        return null;
-      }
-      // The file probe (the old resolver checked only the directory — a vanished file fell through to the generic move failure).
-      try {
-        await dir.getFileHandle(name);
-      } catch {
-        return null;
-      }
-      return { dir, name };
-    };
-    // Probe one file's existence + size below a granted root (the already-restored check).
-    const statFile = async (root: FileSystemDirectoryHandle, relPath: string): Promise<File | null> => {
-      try {
-        const parts = relPath.split("/").filter(Boolean);
-        const name = parts.pop() ?? "";
-        if (!name) {
-          return null;
-        }
-        const dir = await resolveDir(root, parts.join("/"));
-        if (!dir) {
-          return null;
-        }
-        return await dir.getFileHandle(name).then((handle) => handle.getFile());
-      } catch {
-        return null;
-      }
-    };
-    for (const entry of manifest.Entries) {
-      // The skipped entries (conflicts at move time) never restore.
-      if (entry.Status !== "OK") {
-        skipped += 1;
-        lines.push(`SKIPPED ${entry.OriginalPath} — the entry was not moved (status ${entry.Status}).`);
-        report.push({ Path: entry.OriginalPath, Line: lines[lines.length - 1], Ok: false });
-        continue;
-      }
-      // The SOURCE resolution: the entry's new-relative-path (the moved file's location inside
-      // the destination root). First the same-named grant (the common case: the destination root
-      // granted under its own name), then every other granted root (a destination nested inside
-      // a re-granted original tree, or a differently-named destination).
-      const newRel = entry.NewRelPath;
-      if (!newRel) {
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — the manifest entry has no new path.`);
-        continue;
-      }
-      const grantedRoots = [...rootMap.values()];
-      let source: { dir: FileSystemDirectoryHandle; name: string } | null = null;
-      // The same-named destination grant first (the destination name from the manifest).
-      const byName = ResolveRoot(entry.NewPath.split("/")[0] ?? "");
-      if (byName) {
-        source = await resolveFileDir(byName, newRel);
-      }
-      // The fallback: a granted root that contains the new relative path — EXCLUDING the original root (it would hand back an unrelated same-named ORIGINAL file, and restoring "from" it would move and delete the user's original) and requiring the manifest's checksum (an unverified fallback used to move+delete whatever same-named file it found first).
-      if (!source) {
-        for (const root of grantedRoots) {
-          if (root.name === entry.OriginalRootName || !entry.Sha256) {
-            continue;
-          }
-          const found = await resolveFileDir(root, newRel);
-          if (found) {
-            source = found;
-            break;
-          }
-        }
-      }
-      // The DESTINATION chain: the original root + the original relative directory.
-      const rootHandle = ResolveRoot(entry.OriginalRootName);
-      if (!rootHandle) {
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — the original root "${entry.OriginalRootName}" is not granted (grant the original tree under that exact name).`);
-        continue;
-      }
-      // The IDEMPOTENT re-restore check FIRST — the moved file is gone but the original path already holds a file of the SAME size (and checksum when both are known) — the entry is done. Checking BEFORE the destination chain is created means a re-run of a finished restore (or a failed/skipped entry) never strands empty folder chains in the source root.
-      if (!source) {
-        const alreadyBack = await statFile(rootHandle, entry.OriginalRelPath);
-        if (alreadyBack && alreadyBack.size === entry.Size) {
-          let verifiedBy = "size";
-          if (entry.Sha256) {
-            try {
-              const digest = await Executor.FileSha256(alreadyBack);
-              if (digest === entry.Sha256) {
-                verifiedBy = "checksum";
-              }
-            } catch {
-              // The digest read failed — the size match stands as the weaker proof.
-            }
-          }
-          if (verifiedBy === "checksum" || !entry.Sha256) {
-            settle(entry.OriginalPath, true, `OK ${entry.OriginalPath} — already restored (verified by ${verifiedBy}${!entry.Sha256 ? " only — the manifest carries no checksum for content proof" : ""}); the moved copy is gone from the destination.`);
-            continue;
-          }
-        }
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — the moved file is not in any granted root${alreadyBack ? " and the original path holds a DIFFERENT file (same name, different bytes)" : " (grant the destination folder that received the move, then restore again)"}.`);
-        continue;
-      }
-      const relDir = entry.OriginalRelPath.includes("/") ? entry.OriginalRelPath.slice(0, entry.OriginalRelPath.lastIndexOf("/")) : "";
-      // The destination chain, ISOLATED per entry (a permission revoked mid-restore settles THIS entry instead of rejecting the whole loop — the same per-entry isolation every other step carries).
-      let destDir: FileSystemDirectoryHandle;
-      try {
-        destDir = relDir ? await Executor.EnsureSubDir(rootHandle, relDir) : rootHandle;
-      } catch (dirError) {
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — the destination folder could not be created (${(dirError as Error)?.message ?? "the grant was revoked"}).`);
-        continue;
-      }
-      // The destination name: the ORIGINAL name, suffixed on conflict (never silently overwriting a file that appeared since the move).
-      const destName = await Executor.ResolveConflict(destDir, entry.OriginalRelPath.split("/").pop() ?? (source?.name ?? ""), "suffix");
-      if (!destName) {
-        skipped += 1;
-        lines.push(`SKIPPED ${entry.OriginalPath} — 100 same-name conflicts in the destination.`);
-        report.push({ Path: entry.OriginalPath, Line: lines[lines.length - 1], Ok: false });
-        continue;
-      }
-      // The move back (checksum-verified when the manifest carries the digest).
-      const outcome = await Executor.MoveFile({ ParentHandle: source.dir, Name: source.name }, destDir, destName, entry.Sha256 || "", manifest.ChunkBytes ?? DEFAULT_CHUNK_BYTES);
-      if (outcome.Ok) {
-        // The restored mtime verification: the manifest entry's recorded Mtime against the restored file's lastModified (the browser's copy path cannot set mtimes — a drift is reported, never hidden).
-        let mtimeNote = "";
-        try {
-          const restored = await destDir.getFileHandle(destName).then((handle) => handle.getFile());
-          if (entry.Mtime && Math.abs(restored.lastModified - entry.Mtime) > 2000) {
-            mtimeNote = ` · mtime drift: ${new Date(entry.Mtime).toISOString()} → ${new Date(restored.lastModified).toISOString()} (the browser's copy path cannot set mtimes)`;
-          }
-        } catch {
-          // The stat read failed — the move already succeeded; the note stays empty.
-        }
-        settle(entry.OriginalPath, true, `OK ${entry.OriginalPath} ← ${newRel} (now ${destName})${mtimeNote}`);
-      } else {
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — ${outcome.Reason}.`);
-      }
-    }
-    // The restore summary line names the skipped count (the counter the audit record dropped, surfaced where the report reads) — pushed BEFORE the file write so the on-disk log carries it too (the old order wrote the file first and the summary only reached the in-memory report).
-    lines.push(`Summary: ${succeeded.toLocaleString()} restored · ${failed.toLocaleString()} failed · ${skipped.toLocaleString()} skipped (not moved at operation time).`);
-    // The EMPTIED-ARTIFACTS cleanup: once every moved file is back, the destination's folder tree
-    // (the structure the move created) may be an empty husk — the folders that held restored
-    // entries are removed deepest-first, ONLY when they are actually empty (a removeEntry on a
-    // non-empty folder throws — the cleanup can never lose a file). Best-effort and silent per
-    // folder; the summary line names how many went.
-    let removedDirs = 0;
-    if (succeeded > 0) {
-      // The destination-side directories that held restored entries, keyed per granted handle.
-      const dirsByRoot = new Map<FileSystemDirectoryHandle, Set<string>>();
-      for (const entry of manifest.Entries) {
-        if (entry.Status !== "OK" || !entry.NewRelPath.includes("/")) {
-          continue;
-        }
-        const dirRel = entry.NewRelPath.slice(0, entry.NewRelPath.lastIndexOf("/"));
-        const holder = ResolveRoot(entry.NewPath.split("/")[0] ?? "") ?? ResolveRoot(manifest.Destination?.Name ?? "");
-        if (holder) {
-          const set = dirsByRoot.get(holder) ?? new Set<string>();
-          set.add(dirRel);
-          dirsByRoot.set(holder, set);
-        }
-      }
-      for (const [holder, dirSet] of dirsByRoot) {
-        // The deepest-first ordering — a parent only becomes removable after its children are gone.
-        const ordered = [...dirSet].sort((a, b) => b.length - a.length);
-        for (const dirRel of ordered) {
-          const segments = dirRel.split("/").filter(Boolean);
-          for (let depth = segments.length; depth >= 1; depth -= 1) {
-            try {
-              // The parent chain at depth-1 (the restore's own non-creating resolver), then the leaf removal — a non-empty folder throws and stops that chain.
-              const parent = await resolveDir(holder, segments.slice(0, depth - 1).join("/"));
-              if (!parent) {
-                break;
-              }
-              await parent.removeEntry(segments[depth - 1]);
-              removedDirs += 1;
-            } catch {
-              break;
-            }
-          }
-        }
-      }
-    }
-    if (removedDirs > 0) {
-      lines.push(`Cleanup: removed ${removedDirs} emptied destination folder${removedDirs === 1 ? "" : "s"} (the artifacts tree the move created; every one was verified empty first).`);
-    }
-    // The restore log next to the first mapped root.
-    const firstRoot = rootMap.values().next().value;
-    if (firstRoot) {
-      await Executor.WriteTextFile(firstRoot, `DupeXam-Restore-${manifest.OperationId}.txt`, `DupeXam ${APP_VERSION} — restore ${manifest.OperationId}\n\n${lines.join("\n")}\n`);
-    }
-    // The operations audit record (skipped entries are neither succeeded nor failed — the counts finally match the comment).
-    try {
-      await RecordOperation({ OpId: manifest.OperationId, Kind: "Restore", CreatedAt: Date.now(), TotalFiles: manifest.Summary.TotalFiles, TotalBytes: manifest.Summary.TotalBytes, Succeeded: succeeded, Failed: failed, Destination: "" });
-    } catch {
-      // The audit write is best-effort (the restore itself already happened).
-    }
-    return { Succeeded: succeeded, Failed: failed, Lines: lines, Report: report };
-  },
-
-  /** The DESKTOP native restore — every entry moves back across ABSOLUTE OS paths through the native-fs bridge (the remembered folders the desktop move recorded in the manifest). The contract matches Restore: idempotent re-restores, checksum re-verification, per-entry reasons, the mtime drift note — plus the emptied-artifacts folder cleanup through the remove-empty-dir bridge. */
-  async RestoreNative(manifest: RecoveryManifest, rootPaths: Map<string, string>, destinationPath: string): Promise<{ Succeeded: number; Failed: number; Lines: string[]; Report: { Path: string; Line: string; Ok: boolean }[] }> {
-    // The bridge probe (the plain browser never reaches this path).
-    const bridge = GetDesktopBridge();
-    if (!bridge?.moveFile || !bridge.pathExists) {
-      return { Succeeded: 0, Failed: manifest.Entries.length, Lines: ["FAILED — the desktop bridge is unavailable for the native restore."], Report: manifest.Entries.map((entry) => ({ Path: entry.OriginalPath, Line: "FAILED — the desktop bridge is unavailable.", Ok: false })) };
-    }
-    // The counters + report builders (the same settle contract the handle-based restore carries).
-    let succeeded = 0;
-    let failed = 0;
-    let skipped = 0;
-    const lines: string[] = [];
-    const report: { Path: string; Line: string; Ok: boolean }[] = [];
-    const settle = (path: string, ok: boolean, line: string) => {
-      lines.push(line);
-      report.push({ Path: path, Line: line, Ok: ok });
-      if (ok) {
-        succeeded += 1;
-      } else {
-        failed += 1;
-      }
-    };
-    // The moved-file existence probe below the destination (the already-restored idempotency check reads it).
-    const destExists = async (rel: string): Promise<boolean> => {
-      const probe = await bridge.pathExists(`${destinationPath}/${rel}`);
-      return probe.Ok === true && probe.Exists === true;
-    };
-    for (const entry of manifest.Entries) {
-      // The skipped entries (conflicts at move time) never restore.
-      if (entry.Status !== "OK") {
-        skipped += 1;
-        lines.push(`SKIPPED ${entry.OriginalPath} — the entry was not moved (status ${entry.Status}).`);
-        report.push({ Path: entry.OriginalPath, Line: lines[lines.length - 1], Ok: false });
-        continue;
-      }
-      const newRel = entry.NewRelPath;
-      if (!newRel) {
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — the manifest entry has no new path.`);
-        continue;
-      }
-      // The DESTINATION folder — the remembered absolute path (the manifest recorded it at move time) or the user's re-picked path.
-      const destRoot = destinationPath;
-      // The ORIGINAL root's absolute path (the remembered roots keyed by name).
-      const rootPath = rootPaths.get(entry.OriginalRootName) ?? "";
-      if (!rootPath) {
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — the original root "${entry.OriginalRootName}" has no remembered folder (re-pick it in the recovery dialog).`);
-        continue;
-      }
-      // The original destination chain (the same rel the browser restore recreates).
-      const relDir = entry.OriginalRelPath.includes("/") ? entry.OriginalRelPath.slice(0, entry.OriginalRelPath.lastIndexOf("/")) : "";
-      const originalName = entry.OriginalRelPath.split("/").pop() ?? newRel.split("/").pop() ?? "";
-      // The source probe (the moved file must still be at the destination).
-      const sourceStillThere = await destExists(newRel);
-      // The IDEMPOTENT re-restore check: the moved file is gone but the original path already holds a file of the same size.
-      if (!sourceStillThere) {
-        // The SIZE-verified idempotency (an existence-only probe used to accept ANY file at the original path as "already restored" — a different file squatting there was silently reported as the restored original).
-        const alreadyBack = await bridge.pathExists(`${rootPath}/${entry.OriginalRelPath}`);
-        if (alreadyBack.Ok === true && alreadyBack.Exists === true) {
-          // The size probe (the preload and the main process ship together, so the channel always exists).
-          const probed = await bridge.fileSize(`${rootPath}/${entry.OriginalRelPath}`);
-          if (probed.Ok === true && probed.Size === entry.Size) {
-            settle(entry.OriginalPath, true, `OK ${entry.OriginalPath} — already restored (the moved copy is gone from the destination and the original holds a file of the recorded size).`);
-            continue;
-          }
-          settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — the moved copy is gone and the original path holds a DIFFERENT file (size mismatch; it was NOT overwritten).`);
-          continue;
-        }
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — the moved file is no longer at ${destRoot}/${newRel} and the original location does not hold it.`);
-        continue;
-      }
-      // The move back — the native bridge's move with the suffix conflict policy (never a silent overwrite; the sub-folder chain is created in the main process).
-      const targetRel = relDir ? `${relDir}/${originalName}` : originalName;
-      const outcome = await bridge.moveFile(`${destRoot}/${newRel}`, rootPath, targetRel, "suffix");
-      if (outcome.Ok) {
-        settle(entry.OriginalPath, true, `OK ${entry.OriginalPath} ← ${newRel} (now ${outcome.FinalName ?? originalName})`);
-      } else {
-        settle(entry.OriginalPath, false, `FAILED ${entry.OriginalPath} — ${outcome.Reason ?? "the move back failed"}.`);
-      }
-    }
-    lines.push(`Summary: ${succeeded.toLocaleString()} restored · ${failed.toLocaleString()} failed · ${skipped.toLocaleString()} skipped (not moved at operation time).`);
-    // The EMPTIED-ARTIFACTS cleanup through the remove-empty-dir bridge — deepest-first, only folders that are actually empty (the bridge's rmdir refuses a non-empty folder, so the cleanup can never lose a file).
-    let removedDirs = 0;
-    if (succeeded > 0 && bridge.removeEmptyDir) {
-      // The destination-side directories that held restored entries (deepest-first).
-      const dirSet = new Set<string>();
-      for (const entry of manifest.Entries) {
-        if (entry.Status === "OK" && entry.NewRelPath.includes("/")) {
-          dirSet.add(entry.NewRelPath.slice(0, entry.NewRelPath.lastIndexOf("/")));
-        }
-      }
-      const ordered = [...dirSet].sort((a, b) => b.length - a.length);
-      for (const dirRel of ordered) {
-        const segments = dirRel.split("/").filter(Boolean);
-        for (let depth = segments.length; depth >= 1; depth -= 1) {
-          const candidate = `${destinationPath}/${segments.slice(0, depth).join("/")}`;
-          const removed = await bridge.removeEmptyDir(candidate);
-          if (removed.Ok) {
-            removedDirs += 1;
-          } else {
-            break;
-          }
-        }
-      }
-      // The destination folder itself, once everything under it is gone (the move created it as the artifacts tree).
-      const destRemoved = await bridge.removeEmptyDir(destinationPath);
-      if (destRemoved.Ok) {
-        removedDirs += 1;
-      }
-    }
-    if (removedDirs > 0) {
-      lines.push(`Cleanup: removed ${removedDirs} emptied destination folder${removedDirs === 1 ? "" : "s"} (the artifacts tree the move created; every one was verified empty first).`);
-    }
-    // The restore log beside the first root's folder (the desktop write bridge).
-    const firstRootPath = rootPaths.values().next().value ?? destinationPath;
-    if (bridge.writeTextFile) {
-      await bridge.writeTextFile(firstRootPath, `DupeXam-Restore-${manifest.OperationId}.txt`, `DupeXam ${APP_VERSION} — restore ${manifest.OperationId}\n\n${lines.join("\n")}\n`);
-    }
-    // The operations audit record.
-    try {
-      await RecordOperation({ OpId: manifest.OperationId, Kind: "Restore", CreatedAt: Date.now(), TotalFiles: manifest.Summary.TotalFiles, TotalBytes: manifest.Summary.TotalBytes, Succeeded: succeeded, Failed: failed, Destination: "" });
-    } catch {
-      // The audit write is best-effort (the restore itself already happened).
-    }
-    return { Succeeded: succeeded, Failed: failed, Lines: lines, Report: report };
-  },
-
-  /** The verify-only pass (the --verify contract for recovery files): load a manifest and REPORT — entry counts, per-root requirements, the checksum verdict — without granting a single root and without moving anything. */
-  VerifyOnly(manifest: RecoveryManifest): { Lines: string[]; RequiredRoots: string[]; OkCount: number; FailedCount: number; SkippedCount: number } {
-    // The per-root requirement set (the names the restore will ask for).
-    const requiredRoots = [...new Set(manifest.Entries.map((entry) => entry.OriginalRootName))];
-    const okCount = manifest.Entries.filter((entry) => entry.Status === "OK").length;
-    const failedCount = manifest.Entries.filter((entry) => entry.Status === "Failed").length;
-    const skippedCount = manifest.Entries.filter((entry) => entry.Status === "Skipped").length;
-    const lines: string[] = [
-      `Operation ${manifest.OperationId} (${manifest.Mode}) — created ${new Date(manifest.CreatedAt).toISOString()}`,
-      `Application ${manifest.Application} ${manifest.ApplicationVersion} · format v${manifest.FormatVersion}`,
-      `Entries: ${manifest.Entries.length.toLocaleString()} total — ${okCount.toLocaleString()} moved OK, ${failedCount.toLocaleString()} failed, ${skippedCount.toLocaleString()} skipped at move time`,
-      `Bytes recorded: ${manifest.Summary.TotalBytes.toLocaleString()} · destination “${manifest.Destination?.Name ?? "(unknown)"}” (${manifest.Destination?.StructureMode ?? "?"})`,
-      `Roots the restore needs granted under these exact names: ${requiredRoots.join(", ") || "(none)"}`,
-      `Checksum: verified at load (the four-block digest matched — the entries, summary, destination and roots are integral).`,
-    ];
-    return { Lines: lines, RequiredRoots: requiredRoots, OkCount: okCount, FailedCount: failedCount, SkippedCount: skippedCount };
-  },
-};
-
-/** Validate a recovery grant set against a manifest (the dialog warns about missing/mismatched root names BEFORE the restore runs, not in prose only). */
-export function ValidateRecoveryRoots(manifest: RecoveryManifest, grantedNames: string[]): string[] {
-  // The missing-name list (the names the manifest's SourceRoots reference that are not granted). The comparison is CASE-INSENSITIVE: Windows and macOS filesystems treat PHOTOS and Photos as the same granted folder, so an exact-case match reported "not granted" for the very folder the user re-granted.
-  const grantedLower = new Set(grantedNames.map((name) => name.toLowerCase()));
-  const required = [...new Set(manifest.Entries.map((entry) => entry.OriginalRootName))];
-  return required.filter((name) => !grantedLower.has(name.toLowerCase()));
-}
+/** The recovery engine + the grant validation re-exported from their own module (recovery.ts) — the restore path split out of the dispositions executor; every existing import keeps working through this line. */
+export { RecoveryEngine, ValidateRecoveryRoots } from "./recovery";

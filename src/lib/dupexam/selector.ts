@@ -241,7 +241,8 @@ export const SelectionOps = {
   /** Select every group member EXCEPT the strategy keepers per group and any manual keeper marks (the "select all but one" contract every Select-all surface uses). A manual mark OVERRIDES the strategy: when the user hand-marked a different file, the strategy's pick rejoins the selection. */
   AllButKeepers(files: FileRecord[], groups: DuplicateGroup[], strategyId: string, manualKeepers: Set<number>): Set<number> {
     // The protect-root split (the "ProtectFolder::folder" form carries its root inline — the old call dropped it, so the strategy kept NOTHING and Select-all selected every member INCLUDING the copies inside the protected folder).
-    const [plainId, protectRoot] = strategyId.split("::");
+    const strategyIdSepAt = strategyId.indexOf("::");
+    const [plainId, protectRoot] = strategyIdSepAt >= 0 ? [strategyId.slice(0, strategyIdSepAt), strategyId.slice(strategyIdSepAt + 2)] : [strategyId, ""];
     // The selected set.
     const selected = new Set<number>();
     groups.forEach((group) => {

@@ -88,6 +88,8 @@ export async function AllRecords<T>(store: (typeof STORES)[number]): Promise<T[]
     const request = tx.objectStore(store).getAll();
     request.onsuccess = () => resolve(request.result as T[]);
     request.onerror = () => reject(request.error);
+    // The transaction-level abort path (a version-change abort fires onabort with no request-level error — the promise must settle, never hang).
+    tx.onabort = () => reject(tx.error ?? new Error(`The ${store} read transaction was aborted.`));
   });
 }
 
@@ -100,6 +102,8 @@ export async function GetRecord<T>(store: (typeof STORES)[number], key: string):
     const request = tx.objectStore(store).get(key);
     request.onsuccess = () => resolve(request.result as T | undefined);
     request.onerror = () => reject(request.error);
+    // The transaction-level abort path (same contract as the bulk read).
+    tx.onabort = () => reject(tx.error ?? new Error(`The ${store} read transaction was aborted.`));
   });
 }
 
@@ -147,6 +151,8 @@ export async function CountRecords(store: (typeof STORES)[number]): Promise<numb
     const request = tx.objectStore(store).count();
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+    // The abort path (a version-change abort fires onabort with NO request-level error — the promise must settle, never hang: the digest-cache flush awaits this count with a busy-wait, so a hung count latches the flushing flag forever).
+    tx.onabort = () => reject(tx.error ?? new Error("The " + store + " count transaction was aborted."));
   });
 }
 

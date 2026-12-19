@@ -95,7 +95,8 @@ try {
   const citation = readFileSync(citationPath, "utf8");
   const releasedMatch = citation.match(/^date-released:\s*"([^"]+)"/m);
   const released = releasedMatch ? releasedMatch[1] : null;
-  const newest = sections[sections.length - 1];
+  // The NEWEST release by heading order — the file lists releases newest-first (the Keep-a-Changelog convention); the previous tail pick read the OLDEST section once two releases exist and compared package.json's version against 0.1.0.
+  const newest = sections[0];
   if (newest) {
     if (pkg.version && pkg.version !== newest.version) {
       problems.push(`package.json carries version ${pkg.version} while the changelog's newest release heading reads [${newest.version}]`);

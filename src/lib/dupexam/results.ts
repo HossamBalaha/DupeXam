@@ -92,8 +92,8 @@ export function PassesFilter(file: FileRecord, filter: FilterState): boolean {
       if (!probe.test(file.Path)) {
         return false;
       }
-    } else if (!file.Path.toLowerCase().includes(filter.Query.toLowerCase())) {
-      // A malformed regex falls back to substring.
+    } else if (!file.Path.toLowerCase().includes(filter.Query.slice(1).toLowerCase())) {
+      // A malformed regex falls back to substring (the leading "/" is the regex MARKER, not the user's text — including it made the fallback match nothing for most queries).
       return false;
     }
   } else if (filter.Query && !file.Path.toLowerCase().includes(filter.Query.toLowerCase())) {
@@ -103,9 +103,10 @@ export function PassesFilter(file: FileRecord, filter: FilterState): boolean {
   if (filter.ScoreMin && file.Score < filter.ScoreMin) {
     return false;
   }
-  // The extension (trimmed + lowercased — a trailing space in the filter field used to silently match nothing).
+  // The extension (trimmed + lowercased, and dot-NORMALIZED — a trailing space OR a missing leading dot in the filter field used to silently match nothing).
   const extNeedle = filter.Ext.trim().toLowerCase();
-  if (extNeedle && file.Ext.toLowerCase() !== extNeedle) {
+  const extProbe = extNeedle.startsWith(".") ? extNeedle : `.${extNeedle}`;
+  if (extNeedle && file.Ext.toLowerCase() !== extProbe) {
     return false;
   }
   // The root (a first-path-SEGMENT comparison — the old prefix match also caught sibling roots sharing a name prefix, like "Photo" vs "Photos"; trimmed so a trailing space cannot zero the results).
@@ -201,7 +202,9 @@ export function ToCsv(files: FileRecord[], indices: number[], meta?: ExportMeta)
     // The record serialization.
     const file = files[idx];
     const quote = (text: string) => `"${text.replace(/"/g, '""')}"`;
-    return [quote(file.Path), quote(file.Name), quote(file.Ext), String(file.Size), String(file.Mtime), String(file.Score), quote(file.FullHash ?? ""), String(file.GroupIdx), quote(MarkOf(meta, idx))].join(",");
+    // The formula-injection guard: a cell whose text starts with =, +, - or @ gains a leading apostrophe inside the quotes so a spreadsheet renders it as text, never evaluates it (the apostrophe is the OWASP-recommended neutralizer; the raw bytes stay recoverable between the doubled quotes).
+    const neutralize = (text: string) => (/^[=+@-]/.test(text) ? "'" : "") + text;
+    return [quote(neutralize(file.Path)), quote(neutralize(file.Name)), quote(file.Ext), String(file.Size), String(file.Mtime), String(file.Score), quote(file.FullHash ?? ""), String(file.GroupIdx), quote(MarkOf(meta, idx))].join(",");
   });
   return [...MetaLines(meta), header, ...rows].join("\n");
 }

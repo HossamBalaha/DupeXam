@@ -11,9 +11,16 @@ function dereferenceDir(dir) {
     const stat = fs.lstatSync(fullPath);
 
     if (stat.isSymbolicLink()) {
-      const target = fs.realpathSync(fullPath);
+      // A DANGLING link (an interrupted bun build leaves some) threw ENOENT from realpathSync and killed the whole desktop:build chain before electron-builder ever ran — remove it and continue (a link whose target never existed dereferences to nothing).
+      let target = null;
+      try {
+        target = fs.realpathSync(fullPath);
+      } catch {
+        fs.unlinkSync(fullPath);
+        continue;
+      }
       fs.unlinkSync(fullPath);
-      fs.cpSync(target, fullPath, {recursive: true});
+      fs.cpSync(target, fullPath, {recursive: true, dereference: true});
     } else if (stat.isDirectory()) {
       dereferenceDir(fullPath);
     }

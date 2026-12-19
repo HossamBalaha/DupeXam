@@ -4,11 +4,11 @@ import type { RecoveryManifest } from "@/lib/dupexam/executor";
 import type { FilterState } from "@/lib/dupexam/results";
 import type { Settings } from "@/lib/dupexam/settings";
 
-/** The workspace tab ids (the center column: Scan setup or Results). */
-export type WorkspaceTab = "scan" | "results";
+/** The workspace tab ids (the center column: Scan setup, Results, the Smart Organizer's own tab and its cluster-preview tab — the last two are CLOSABLE; a reload restores only the permanent pair). */
+export type WorkspaceTab = "scan" | "results" | "organizer" | "organizer-preview";
 
-/** The auxiliary dialog ids (the merged right-rail surfaces, now modals). */
-export type AuxDialog = "strategies" | "recovery" | "operations" | "log" | "treemap" | "shortcuts" | "about" | "support" | "corpus" | null;
+/** The auxiliary dialog ids (the merged right-rail surfaces, now modals — the rule builder is the Smart Organizer's composing surface; the organizer itself lives in its WORKSPACE TAB). */
+export type AuxDialog = "strategies" | "recovery" | "operations" | "log" | "treemap" | "shortcuts" | "about" | "support" | "corpus" | "rulebuilder" | null;
 
 /** The disposition wizard kinds. */
 export type WizardKind = "move" | "trash" | "delete" | null;
@@ -144,6 +144,46 @@ export interface IdeState {
   checkpoint: { RootNames: string[]; FileCount: number; Stage: string; SavedAt: number } | null;
   /** The folder-loading label (non-null while a folder grant is being picked, walked or staged — the sidebar shows the spinner row and the grant-dependent controls disable until it clears; the 300ms skeleton minimum holds fast grants visible too). */
   rootLoading: string | null;
+  /** The Smart Organizer's pending technique (set when the Organize menu opens a specific technique's flow; consumed once by the organizer tab). */
+  organizerTechnique: import("@/lib/dupexam/organizer").OrganizeTechniqueId | null;
+  /** True while the Smart Organizer's WORKSPACE TAB is open (the closable third tab — closing it falls back to the Scan tab). */
+  organizerTabOpen: boolean;
+  /** True while the Smart Organizer's cluster-preview tab is open (the closable fourth tab — it renders the analyzed plan like the Results tab so the collected groups are reviewable BEFORE anything moves). */
+  organizerPreviewOpen: boolean;
+  /** The organizer's last completed analysis (the files + the plan both organizer surfaces share — the tab restores its state from it after a close/reopen, and the preview tab renders it; null before the first analysis). */
+  organizerSession: OrganizerSession | null;
+  /** The tree epoch — bumped by EVERY tree-mutating operation (an organization, a restore, a move/trash/delete disposition). The results table and the organizer session each record the epoch they were built against; a mismatch means the on-disk tree no longer matches what the app is showing (files moved away, files returned), and both surfaces warn until a fresh scan/re-analysis replaces their data. */
+  treeVersion: number;
+  /** The tree epoch the CURRENT results were built against (null before the first scan completes). The results table compares it against treeVersion for its staleness banner. */
+  resultsVersion: number | null;
+}
+
+/** The organizer's shared analysis result (the store slice the organizer tab writes and the preview tab reads). */
+export interface OrganizerSession {
+  /** The granted root's name the analysis ran over. */
+  RootName: string;
+  /** The technique the plan ran. */
+  Technique: import("@/lib/dupexam/organizer").OrganizeTechniqueId;
+  /** The technique's registry descriptor (the preview tab renders the detail panel from it without a registry re-lookup). */
+  Descriptor: import("@/lib/dupexam/organizer").OrganizeTechnique;
+  /** The threshold label ("" for the key-bucketed techniques). */
+  Threshold: string;
+  /** The enumerated files (the plan's Idx space — the preview's per-cluster rows read them). */
+  Files: import("@/lib/dupexam/organizer").OrganizeFile[];
+  /** The built plan (the cluster assignment + the summaries + the notes). */
+  Plan: import("@/lib/dupexam/organizer").OrganizePlan;
+  /** The destination folder the run will write into. */
+  DestinationFolder: string;
+  /** The conflict policy the run will use. */
+  ConflictPolicy: "suffix" | "skip" | "overwrite";
+  /** The dry-run flag the run will honor. */
+  DryRun: boolean;
+  /** The build timestamp. */
+  BuiltAt: number;
+  /** The tree epoch the analysis enumerated against (the staleness banner compares it against the live treeVersion — a restore, a disposition or another organization invalidates the plan's file list). */
+  TreeVersion: number;
+  /** True once the plan's organize run settled (the preview tab's Organize button disables — the files are already inside the destination tree; re-running the same plan is a no-op at best and a double-move at worst). */
+  Settled: boolean;
 }
 
 /** The actions (stable reference, re-bound each render). */
@@ -235,6 +275,26 @@ export interface IdeActions {
   SetScoreFloor(value: number): void;
   DeclineStrategySuggestion(): void;
   SetSoundTheme(theme: "classic" | "gentle" | "alert"): void;
+  /** Open the Smart Organizer WORKSPACE TAB (the closable third tab — the Organize menu's single entry point), optionally pre-selecting a technique. The tab opens with NO root requirement: it carries its own grant guidance when the root list is empty. */
+  OpenOrganizer(technique?: import("@/lib/dupexam/organizer").OrganizeTechniqueId): void;
+  /** Consume the pending organizer technique (the tab reads it once on open, then owns the picker). */
+  ConsumeOrganizerTechnique(): void;
+  /** Close the Smart Organizer's workspace tab (an in-flight run asks first; the active tab falls back to Scan). */
+  CloseOrganizerTab(): void;
+  /** Open the cluster-preview tab (the closable fourth tab — a completed organizer session required). */
+  OpenOrganizerPreview(): void;
+  /** Close the cluster-preview tab (the active tab falls back to the organizer tab when it was active). */
+  CloseOrganizerPreview(): void;
+  /** Write the organizer's completed analysis into the shared session (the tab and the preview render from it; it survives a tab close). The optional second argument lands the cluster-preview tab in the SAME write — the analysis-completion path MUST use it: a separate OpenOrganizerPreview call read the pre-render state (the store's read() sees the last RENDER), hit the "no session yet" branch in the very millisecond the session was being written, and toasted the false "No analysis yet" beside the completion toast. */
+  SetOrganizerSession(session: OrganizerSession | null, openPreview?: boolean): void;
+  /** Bump the tree epoch — call after EVERY settled tree mutation (an organization, a restore, a move/trash/delete disposition). The results table and the organizer session compare their recorded epoch against it and warn stale. */
+  BumpTreeVersion(): void;
+  /** Mark the organizer session's plan as already-organized (the Organize button disables — the same plan never double-moves). */
+  MarkOrganizerSessionSettled(): void;
+  /** Open the visual rule builder. */
+  OpenRuleBuilder(): void;
+  /** The one-click undo — the newest UNRESTORED organizer manifest loads into the RECOVERY dialog (the same preview, remembered-folders and restore-report flow a loaded .recovery file gets), so the undo reviews exactly like a restore before a single byte moves back. */
+  UndoLastOrganization(): Promise<void>;
 }
 
 /** The disposition options the wizards pass through to the executor (the dry-run contract, the live progress and the cancel probe). */

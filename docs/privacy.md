@@ -16,7 +16,9 @@ DupeXam is local-first: this page documents what never leaves your machine — f
 
 ## What the page loads
 
-The application is fully self-contained: no CDN, no fonts, no network calls of any kind. The service worker caches the page itself for offline use when hosted over http(s). The CSP header blocks every outbound connect source except the page's own origin.
+The application is fully self-contained: no CDN, no fonts, no network calls of any kind about your files or your actions inside the workbench. The service worker caches the page itself for offline use when hosted over http(s).
+
+One honest exception lives at the SITE level, not the app level: the hosted pages (the GitHub Pages site and the landing/download pages it serves) carry a Google Tag Manager measurement tag (`GTM-K56HXBJ6`) so site visits can be counted. It loads `googletagmanager.com`'s script and talks to Google's analytics endpoints — those two origins are the ONLY outbound script/connect allowances the page's CSP carries. The tag sees the site's pages (URLs, referrers, browser basics); it never sees, and can never see, anything the workbench reads from your folders — file contents, paths, sizes, digests and results never leave the page, exactly as the table below states. If you run the desktop app or host the export yourself, the tag rides along in the page but the same CSP-scoped, file-blind rule applies: no file data, ever.
 
 ## Where every byte lives
 
@@ -28,6 +30,7 @@ The application is fully self-contained: no CDN, no fonts, no network calls of a
 | Sessions, operation history, scan checkpoints, manifest copies | IndexedDB (`DupeXam`) | No |
 | Recovery manifests, operation logs | Folders you picked on disk | No |
 | The page itself | The service worker cache (http/https hosting) | Fetched once from your origin |
+| Site visit counts | The Google Tag Manager tag (`GTM-K56HXBJ6`) on the hosted pages | URLs/referrers/browser basics only — never any file data |
 
 ```mermaid
 flowchart LR

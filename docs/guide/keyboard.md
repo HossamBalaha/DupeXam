@@ -13,7 +13,7 @@ Shortcuts, focus order, screen-reader labels, and the accessibility suite on one
 | --- | --- |
 | `Ctrl/⌘ + K` | Command palette. |
 | `Ctrl/⌘ + ,` | Settings dialog. |
-| `Ctrl/⌘ + 1…2` | Switch the workspace tabs — Scan, Results. |
+| `Ctrl/⌘ + 1…4` | Switch the workspace tabs — Scan, Results, the Smart Organizer, the cluster preview. |
 | `Ctrl/⌘ + Enter` | Run the scan of the granted roots. |
 | `Ctrl/⌘ + F` | Focus the results filter — the chord users reach for first (the browser's find bar has nothing to find inside the app). |
 | `F3` or `/` | Focus the results filter. |

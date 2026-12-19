@@ -3,6 +3,7 @@
 /** The scan surfaces — the sidebar column (root management, criteria, the run controls) plus the workspace surface (the live progress card and the empty-state guidance). */
 import * as React from "react";
 import { useIde, useModals, IsScanning } from "@/components/dupexam/ide-state";
+import { CheckpointRootsAccessible } from "@/components/dupexam/ide-scan";
 import { useLiveScanStats } from "@/lib/dupexam/scan-stats";
 import type { ScanCriteria } from "@/lib/dupexam/types";
 import { FormatBytes, FormatDurationMs, ParseSize } from "@/lib/dupexam/utils";
@@ -14,11 +15,12 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { ArrowDown, ArrowUp, ChevronDown, ClipboardCopy, CircleStop, Cpu, Database, Eraser, Files, FolderPlus, Gauge, HardDrive, ListFilter, Loader2, Monitor, Play, Plus, RotateCw, Timer, Trash2, ExternalLink } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarRange, ChevronDown, ClipboardCopy, CircleStop, Cpu, Database, Eraser, EyeOff, FileSearch, Files, FileX2, FolderPlus, Gauge, HardDrive, ListFilter, Loader2, Monitor, Package, Play, Plus, Ruler, RotateCw, Scale, ScanSearch, Sparkles, Timer, Trash2, ExternalLink } from "lucide-react";
 import { HintProvider } from "@/components/dupexam/hint";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { UseString } from "@/lib/dupexam/strings";
 import { APP_LINKS } from "@/lib/dupexam/config";
+import { FindHashAlgo } from "@/lib/dupexam/hash-algos";
 
 /** The field help affordance: a "?" glyph whose card opens on hover/focus AND PINS on click — the pinned card stays open until a second click, Escape, or a pointer-down outside, so the text can actually be read (the old hover card vanished the moment the mouse left the glyph, and clicking the glyph hid the tip before it could be read). An EXPLICIT affordance: it works even when the hover-hint setting is off. */
 function FieldHelp({ text }: { text: string }) {
@@ -68,11 +70,12 @@ function FieldHelp({ text }: { text: string }) {
 }
 
 /** One labeled field row (the sidebar's compact contract — the optional help rides the "?" affordance next to the label). */
-function Field({ label, hint, help, children }: { label: string; hint?: string; help?: string; children: React.ReactNode }) {
+function Field({ label, hint, help, icon: Icon, children }: { label: string; hint?: string; help?: string; icon?: React.ComponentType<{ className?: string }>; children: React.ReactNode }) {
   // The row layout.
   return (
     <div className="flex items-center gap-2 py-1.5 text-xs">
       <span className="flex w-28 shrink-0 items-center gap-1.5 text-[var(--text-muted)]">
+        {Icon ? <Icon className="size-3.5 shrink-0 opacity-70" aria-hidden="true" /> : null}
         {label}
         {help ? <FieldHelp text={help} /> : null}
       </span>
@@ -159,7 +162,7 @@ function SizeField({ value, allowNoCap, disabled, ariaLabel, onCommit }: { value
         disabled={disabled || draftUnit === "nocap"}
         onChange={(event) => { setDraftAmount(event.target.value); emit(event.target.value, draftUnit); }}
         onFocus={() => { focused.current = true; }}
-        onBlur={() => { focused.current = false; setDraftAmount(decomposed.amount); setDraftUnit(decomposed.unit); }}
+        onBlur={() => { focused.current = false; const parsed = Number(draftAmount.replace(",", ".")); if (Number.isFinite(parsed) && parsed > 0) { setDraftAmount(String(Math.round(parsed * 100) / 100)); } else { setDraftAmount(decomposed.amount); setDraftUnit(decomposed.unit); } }}
         aria-label={ariaLabel}
         className="h-7 w-20 min-w-14 flex-1 text-xs tabular"
       />
@@ -556,8 +559,8 @@ export function ScanView() {
           </div>
         </div>
  )}
-      {/* The resumable-checkpoint offer (the enumerated tree from an interrupted scan — one click reloads it without re-walking). */}
-      {ide.checkpoint && !scanning && ide.files.length === 0 && (
+      {/* The resumable-checkpoint offer (the enumerated tree from an interrupted scan — one click reloads it without re-walking). Offered ONLY while every checkpoint root is still reachable: granted now, or restorable from a saved session snapshot — an unreachable checkpoint is a dead resume and never surfaces. */}
+      {ide.checkpoint && !scanning && ide.files.length === 0 && CheckpointRootsAccessible(ide.checkpoint.RootNames, ide.roots, ide.sessionRootNames) && (
         <div className="mx-3 mt-2 rounded border border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_8%,transparent)] px-2.5 py-2 text-[11px] leading-relaxed">
           <div className="mb-1 font-medium">A scan checkpoint is saved ({ide.checkpoint.FileCount.toLocaleString()} files over {ide.checkpoint.RootNames.length.toLocaleString()} root{ide.checkpoint.RootNames.length === 1 ? "" : "s"}).</div>
           <div className="flex flex-wrap gap-1.5">
@@ -569,7 +572,7 @@ export function ScanView() {
             </button>
           </div>
         </div>
- )}
+      )}
       {/* The roots section (provider-aware: the add button follows the unified grant capability). */}
       <Section title={UseString("sidebar.roots")} actions={
         <span className="flex items-center gap-1">
@@ -593,7 +596,7 @@ export function ScanView() {
             </div>
           )}
           {ide.roots.map((root, idx) => (
-            <ContextMenu key={`${root.Name}-${idx}`}>
+            <ContextMenu key={root.Name}>
               <ContextMenuTrigger asChild>
                 <div className="flex items-center gap-2 rounded border bg-[var(--bg)] px-2 py-1.5">
                   <span className="text-[var(--primary)]">📁</span>
@@ -696,39 +699,39 @@ export function ScanView() {
       <Section title={UseString("sidebar.criteria")} dataTutorial="criteria">
         {/* The inline bounds diagnostics (the invalid size input surfaces HERE — the Run button's gate no longer surprises). */}
         <CriteriaDiagnostics />
-        <Field label={UseString("sidebar.minSize")} hint="Files below this size are skipped" help="Files smaller than this are skipped before any byte is read. Type the amount and pick the unit; 0 B scans every size. A larger bound scans fewer files and finishes faster.">
+        <Field icon={Ruler} label={UseString("sidebar.minSize")} hint="Files below this size are skipped" help="Files smaller than this are skipped before any byte is read. Type the amount and pick the unit; 0 B scans every size. A larger bound scans fewer files and finishes faster.">
           <SizeField value={ide.criteria.MinSize} disabled={scanning} ariaLabel="Minimum size" onCommit={(next) => writeCriteria({ MinSize: next })} />
         </Field>
-        <Field label={UseString("sidebar.maxSize")} hint="Files above this size are skipped; the no-cap unit means unbounded" help="Files larger than this are skipped; the no-cap unit means no maximum. Combine with Min size to bound a band (for example 1 MB to 100 MB) so only that slice of the tree scans.">
+        <Field icon={Scale} label={UseString("sidebar.maxSize")} hint="Files above this size are skipped; the no-cap unit means unbounded" help="Files larger than this are skipped; the no-cap unit means no maximum. Combine with Min size to bound a band (for example 1 MB to 100 MB) so only that slice of the tree scans.">
           <SizeField value={ide.criteria.MaxSize} allowNoCap disabled={scanning} ariaLabel="Maximum size" onCommit={(next) => writeCriteria({ MaxSize: next })} />
         </Field>
-        <Field label={UseString("sidebar.extensions")} hint="Comma list or the picker menu; empty = all extensions" help="An allow-list of extensions: pick whole groups from the list menu (Images, Videos, Documents…) or add your own; empty matches every file. Matching is case-insensitive and the leading dot is optional (.jpg equals jpg). Unrecognized tokens are dropped with a warning under the field.">
+        <Field icon={Package} label={UseString("sidebar.extensions")} hint="Comma list or the picker menu; empty = all extensions" help="An allow-list of extensions: pick whole groups from the list menu (Images, Videos, Documents…) or add your own; empty matches every file. Matching is case-insensitive and the leading dot is optional (.jpg equals jpg). Unrecognized tokens are dropped with a warning under the field.">
           <MultiPickField value={ide.criteria.Exts} items={EXTENSION_ITEMS} allLabel="Clears every extension tick — the scan keeps every file type" placeholder=".pdf, .png" ariaLabel="Extensions" disabled={scanning} onCommit={(next) => writeCriteria({ Exts: next })} />
         </Field>
-        <Field label={UseString("sidebar.exclude")} hint="Glob-style patterns for paths to skip; root:pattern targets one root" help="Paths to skip — tick the common targets from the list menu (node_modules, .git, caches, build output…) or add custom glob patterns; braces and * wildcards work ({node_modules,.git}). A plain name matches a whole folder or file name, and naming a granted root skips that whole root. Prefix with a root name to scope the pattern to one root (photos:*.tmp). Excluded subtrees are pruned before enumeration, so they are never walked at all.">
+        <Field icon={FileX2} label={UseString("sidebar.exclude")} hint="Glob-style patterns for paths to skip; root:pattern targets one root" help="Paths to skip — tick the common targets from the list menu (node_modules, .git, caches, build output…) or add custom glob patterns; braces and * wildcards work ({node_modules,.git}). A plain name matches a whole folder or file name, and naming a granted root skips that whole root. Prefix with a root name to scope the pattern to one root (photos:*.tmp). Excluded subtrees are pruned before enumeration, so they are never walked at all.">
           <MultiPickField value={ide.criteria.Exclude} items={EXCLUDE_ITEMS} allLabel="Clears every exclusion tick — the scan skips nothing" placeholder="{node_modules,.git}" ariaLabel="Exclude patterns" disabled={scanning} onCommit={(next) => writeCriteria({ Exclude: next })} />
         </Field>
-        <Field label={UseString("sidebar.includes")} hint="Glob-style pattern for paths to keep (empty = everything); root:pattern targets one root" help="Glob patterns for paths to KEEP — empty keeps everything. A file must match an include pattern (when set) AND not match the exclude patterns. The rootName:pattern form scopes an include to one root (src:*.png).">
+        <Field icon={FileSearch} label={UseString("sidebar.includes")} hint="Glob-style pattern for paths to keep (empty = everything); root:pattern targets one root" help="Glob patterns for paths to KEEP — empty keeps everything. A file must match an include pattern (when set) AND not match the exclude patterns. The rootName:pattern form scopes an include to one root (src:*.png).">
           <Input value={ide.criteria.Includes} onChange={(event) => writeCriteria({ Includes: event.target.value })} disabled={scanning} placeholder="*.jpg, src:*.png" className="h-7 w-full text-xs" />
         </Field>
-        <Field label={UseString("sidebar.skipHidden")} hint="Skip dot-prefixed file names" help="Skips dot-prefixed names such as .DS_Store and .git internals. On by default because hidden files are usually system metadata that bloats the scan.">
+        <Field icon={EyeOff} label={UseString("sidebar.skipHidden")} hint="Skip dot-prefixed file names" help="Skips dot-prefixed names such as .DS_Store and .git internals. On by default because hidden files are usually system metadata that bloats the scan.">
           <Switch checked={ide.criteria.SkipHidden} onCheckedChange={(checked) => writeCriteria({ SkipHidden: checked })} disabled={scanning} />
         </Field>
-        <Field label={UseString("sidebar.skipZero")} hint="Skip empty files" help="Skips empty files. Two zero-byte files are byte-identical, so leave this off only when empty-file duplicates genuinely matter to you.">
+        <Field icon={Eraser} label={UseString("sidebar.skipZero")} hint="Skip empty files" help="Skips empty files. Two zero-byte files are byte-identical, so leave this off only when empty-file duplicates genuinely matter to you.">
           <Switch checked={ide.criteria.SkipZero} onCheckedChange={(checked) => writeCriteria({ SkipZero: checked })} disabled={scanning} />
         </Field>
-        <Field label={UseString("sidebar.similar")} hint="Score near-duplicate pairs after exact grouping" help="After the exact grouping, scores near-duplicate pairs 0 to 100 from name similarity, size, modification time and — for images — a perceptual hash. Costs extra scan time; the scored pairs land in the results as Similar groups.">
+        <Field icon={Sparkles} label={UseString("sidebar.similar")} hint="Score near-duplicate pairs after exact grouping" help="After the exact grouping, scores near-duplicate pairs 0 to 100 from name similarity, size, modification time and — for images — a perceptual hash. Costs extra scan time; the scored pairs land in the results as Similar groups.">
           <Switch checked={ide.criteria.Similar} onCheckedChange={(checked) => writeCriteria({ Similar: checked })} disabled={scanning} />
         </Field>
         {ide.criteria.Similar && (
           <>
-            <Field label={UseString("sidebar.minScore")} hint="Pairs scoring below this are dropped (0-100 points) — the scan clamps empty/out-of-range input to the 0-100 window" help="Similar pairs scoring below this floor are dropped outright (0 to 100 points). A higher floor keeps only the confident pairs and shortens the similar pass.">
+            <Field icon={Gauge} label={UseString("sidebar.minScore")} hint="Pairs scoring below this are dropped (0-100 points) — the scan clamps empty/out-of-range input to the 0-100 window" help="Similar pairs scoring below this floor are dropped outright (0 to 100 points). A higher floor keeps only the confident pairs and shortens the similar pass.">
               <div className="flex items-center gap-1.5">
                 <Input type="number" min={0} max={100} value={Number.isFinite(ide.criteria.ScoreMin) ? ide.criteria.ScoreMin : ""} onChange={(event) => writeCriteria({ ScoreMin: event.target.value === "" ? NaN : Math.max(0, Math.min(100, Number(event.target.value))) })} disabled={scanning} className="h-7 w-20 text-xs" aria-label="The minimum similar score in points" />
                 <span className="shrink-0 text-[10px] tabular text-[var(--text-muted)]" title="The score scale runs 0 to 100 points">/ 100 pts</span>
               </div>
             </Field>
-            <Field label={UseString("sidebar.timeHorizon")} hint="The similar-matching time window in days (two files modified within this window score higher on time)" help="Two members modified within this many days score higher on the time component of the similar score (1 to 3650 days). Narrow horizons suit working copies; wide horizons suit archived libraries.">
+            <Field icon={CalendarRange} label={UseString("sidebar.timeHorizon")} hint="The similar-matching time window in days (two files modified within this window score higher on time)" help="Two members modified within this many days score higher on the time component of the similar score (1 to 3650 days). Narrow horizons suit working copies; wide horizons suit archived libraries.">
               <div className="flex items-center gap-1.5">
                 <Input type="number" min={1} max={3650} value={Number.isFinite(ide.criteria.TimeHorizon) ? ide.criteria.TimeHorizon : ""} onChange={(event) => writeCriteria({ TimeHorizon: event.target.value === "" ? 180 : Math.max(1, Math.min(3650, Number(event.target.value))) })} disabled={scanning} className="h-7 w-20 text-xs" aria-label="The time-similarity horizon in days" />
                 <span className="shrink-0 text-[10px] tabular text-[var(--text-muted)]" title="The window is measured in days (1 to 3650)">days</span>
@@ -736,7 +739,7 @@ export function ScanView() {
             </Field>
           </>
  )}
-        <Field label={UseString("sidebar.verifyBytes")} hint="Byte-compare the full contents of exact groups before reporting (slower, exact)" help={"Reads every byte of each exact-group member and compares the members pair-by-pair in 1 MB chunks — no digest at all, the raw bytes are compared, so it catches astronomically unlikely digest collisions at the cost of a full extra read.\nThe digest algorithms that grouped these members first (Settings ▸ Performance picks the quick one):\n• SHA-256 — recommended (the default). Conservative speed: native crypto up to the native-hash limit, WASM-streamed above it; the recovery-manifest integrity contract.\n• xxHash64 — fastest. Several times the throughput on huge trees (the WASM quick path); non-cryptographic — only xxHash64-identical sets ever reach the confirming SHA-256."}>
+        <Field icon={ScanSearch} label={UseString("sidebar.verifyBytes")} hint="Byte-compare the full contents of exact groups before reporting (slower, exact)" help={"Reads every byte of each exact-group member and compares the members pair-by-pair in 1 MB chunks — no digest at all, the raw bytes are compared, so it catches astronomically unlikely digest collisions at the cost of a full extra read.\nThe digest algorithms that grouped these members first (Settings ▸ Performance picks the quick one):\n• SHA-256 — recommended (the default). Conservative speed: native crypto up to the native-hash limit, WASM-streamed above it; the recovery-manifest integrity contract.\n• xxHash64 — fastest. Several times the throughput on huge trees (the WASM quick path); non-cryptographic — only xxHash64-identical sets ever reach the confirming SHA-256."}>
           <Switch checked={ide.criteria.VerifyBytes} onCheckedChange={(checked) => writeCriteria({ VerifyBytes: checked })} disabled={scanning} />
         </Field>
       </Section>
@@ -868,7 +871,7 @@ export function RequestScanCancel(ide: ReturnType<typeof useIde>): void {
 const SCAN_STAGE_IDS = ["enumerate", "quick", "full", "grouping", "verify", "similar"] as const;
 
 /** The stage strip chip labels. */
-const SCAN_STAGE_LABELS: Record<(typeof SCAN_STAGE_IDS)[number], string> = { enumerate: "Enumerate", quick: "Quick hash", full: "Full hash", grouping: "Grouping", verify: "Verify", similar: "Similar" };
+const SCAN_STAGE_LABELS: Record<(typeof SCAN_STAGE_IDS)[number], string> = { enumerate: "Enumerate", quick: "Quick hash", full: "Full SHA-256 (confirm)", grouping: "Grouping", verify: "Verify", similar: "Similar" };
 
 /** One mini progress bar (a stage's done/total share — the same animated fill the main bar carries). */
 function MiniBar({ done, total }: { done: number; total: number }) {
@@ -1075,34 +1078,14 @@ export function ScanSurface() {
       previousGpuRef.current = liveStats.GpuJobsServed;
       const previousMemo = previousMemoRef.current;
       previousMemoRef.current = liveStats.MemoHits;
-      setRateHistory((prev) => [...prev.slice(-59), { Items: Math.max(0, activeDone - previousDone), Bytes: Math.max(0, liveStats.BytesHashed - previousBytes), Lanes: liveStats.LiveLanes, Gpu: Math.max(0, liveStats.GpuJobsServed - previousGpu), Memo: Math.max(0, liveStats.MemoHits - previousMemo) }]);
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- the sampler reads the live store's snapshot per 1s tick.
-    }, [now, scanning]);
-    // The progress mirrors (E25/E26): the document title carries the live stage + percent (the tab and the desktop window title name the run), and the desktop shell's taskbar button carries the bar through the bridge (throttled to whole percents — the title setter and the IPC never ride the 8-10 Hz store ticks).
-    const titleRef = React.useRef("");
-    React.useEffect(() => {
-      if (!scanning) {
-        if (titleRef.current) {
-          document.title = "DupeXam";
-          titleRef.current = "";
-          const bridge = GetDesktopBridge();
-          if (bridge?.setProgress) {
-            void bridge.setProgress(-1);
-          }
-        }
+      // The PAUSE FREEZE: a paused scan hashes nothing, so the per-second deltas are all zero — appending them anyway made every graph slide sideways on flat bars while the scan stood still (the "graphs are still moving while paused" report). The window FREEZES instead (the last real second stays at the right edge), while the reference counters above keep refreshing so the RESUME cannot spike one giant bar across the pause.
+      if (liveStats.Paused) {
         return;
       }
-      const pct = Math.round(liveStats.ProgressRatio * 100);
-      const nextTitle = `${liveStats.ProgressLabel || "Scanning"} — ${pct}% · DupeXam`;
-      if (nextTitle !== titleRef.current) {
-        titleRef.current = nextTitle;
-        document.title = nextTitle;
-        const bridge = GetDesktopBridge();
-        if (bridge?.setProgress) {
-          void bridge.setProgress(pct / 100);
-        }
-      }
-    });
+      setRateHistory((prev) => [...prev.slice(-59), { Items: Math.max(0, activeDone - previousDone), Bytes: Math.max(0, liveStats.BytesHashed - previousBytes), Lanes: liveStats.LiveLanes, Gpu: Math.max(0, liveStats.GpuJobsServed - previousGpu), Memo: Math.max(0, liveStats.MemoHits - previousMemo) }]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- the sampler reads the live store's snapshot per 1s tick; a paused tick only refreshes the references.
+    }, [now, scanning]);
+    // NOTE: the document-title + taskbar progress mirror lives in ScanProgressMirror (an always-mounted shell component) — this surface USED to own it, so the tab jump to Results at completion unmounted the writer and the taskbar button stayed lodged at the last stage ratio (the 80%-stuck report).
     // The visibility patcher (one write per toggle — the chip stays the source of truth).
     const patchStats = (patch: Partial<ScanStatsVisibility>) => {
       setStats((prev) => {
@@ -1128,7 +1111,7 @@ export function ScanSurface() {
               </div>
               <div className="rounded border bg-[var(--surface)] p-3">
                 <div className="text-xs font-semibold">2 · Hash</div>
-                <div className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">Size-salted quick checksums, then full SHA-256 on collisions, in worker lanes.</div>
+                <div className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">Size-salted quick checksums under {FindHashAlgo(ide.settings.performance.quickHashAlgo)?.Label ?? "SHA-256"}, then the confirming full SHA-256 on collisions, in worker lanes.</div>
               </div>
               <div className="rounded border bg-[var(--surface)] p-3">
                 <div className="text-xs font-semibold">3 · Act</div>
@@ -1147,9 +1130,11 @@ export function ScanSurface() {
     const elapsedMs = scan.StartedAt > 0 && now > 0 ? now - scan.StartedAt : 0;
     const stageElapsedMs = scan.StageStartedAt > 0 && now > 0 ? now - scan.StageStartedAt : 0;
     const totalEtaMs = live.ProgressRatio > 0.05 && elapsedMs > 0 ? ((1 - live.ProgressRatio) / Math.max(0.0001, live.ProgressRatio)) * elapsedMs : null;
-    const activeStageIndex = Math.max(0, SCAN_STAGE_IDS.indexOf(scan.Phase === "done" ? "similar" : scan.Phase === "quick" || scan.Phase === "full" ? scan.Phase : (scan.Phase as (typeof SCAN_STAGE_IDS)[number])));
+    // The stage list is FILTERED (verify and similar render only when their criteria armed them), so the active index must be measured against the SAME filtered list — the old code indexed the unfiltered SCAN_STAGE_IDS while mapping the filtered list, so with either stage unarmed the active chip lit the WRONG slot and the last stage never completed while it ran.
     const stageList = SCAN_STAGE_IDS.filter((id) => (id === "verify" ? ide.criteria.VerifyBytes : id === "similar" ? ide.criteria.Similar : true));
-    const stageStates = stageList.map((id, idx) => ({ Id: id, Label: SCAN_STAGE_LABELS[id], Done: idx < activeStageIndex || scan.Phase === "done", Active: idx === activeStageIndex && scan.Phase !== "done" }));
+    const mappedPhase = scan.Phase === "done" ? "similar" : scan.Phase === "quick" || scan.Phase === "full" ? scan.Phase : (scan.Phase as (typeof SCAN_STAGE_IDS)[number]);
+    const activeStageIndex = stageList.indexOf(mappedPhase);
+    const stageStates = stageList.map((id, idx) => ({ Id: id, Label: id === "quick" ? `Quick hash (${FindHashAlgo(ide.settings.performance.quickHashAlgo)?.Label ?? "SHA-256"})` : SCAN_STAGE_LABELS[id], Done: idx < activeStageIndex || scan.Phase === "done", Active: idx === activeStageIndex && scan.Phase !== "done" }));
     return (
       <div className="dupexam-scroll h-full overflow-y-auto" data-tutorial="scan-surface">
         <div className="mx-auto w-full max-w-[110rem] p-6">
@@ -1213,7 +1198,7 @@ export function ScanSurface() {
                   <StatCard title="Hash pipeline" icon={<HardDrive className="size-3" aria-hidden="true" />}>
                     <div className="space-y-1.5">
                       <div>
-                        <div className="flex items-baseline justify-between gap-2"><span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Quick checksums</span><span className="tabular text-xs font-medium">{scan.QuickDone.toLocaleString()} / {scan.QuickTotal.toLocaleString()}</span></div>
+                        <div className="flex items-baseline justify-between gap-2"><span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]" title="The PREFILTER digest — Settings ▸ Performance ▸ Quick-hash algorithm owns the choice. The row names the algorithm this scan actually dispatched (MD5 here means MD5 ran; the picker IS applied)">Quick checksums ({FindHashAlgo(ide.settings.performance.quickHashAlgo)?.Label ?? "SHA-256"})</span><span className="tabular text-xs font-medium">{scan.QuickDone.toLocaleString()} / {scan.QuickTotal.toLocaleString()}</span></div>
                         <MiniBar done={scan.QuickDone} total={scan.QuickTotal} />
                       </div>
                       {scan.FastTotal > 0 && (
@@ -1223,7 +1208,7 @@ export function ScanSurface() {
                         </div>
                       )}
                       <div>
-                        <div className="flex items-baseline justify-between gap-2"><span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Full SHA-256</span><span className="tabular text-xs font-medium">{scan.FullDone.toLocaleString()} / {scan.FullTotal.toLocaleString()}</span></div>
+                        <div className="flex items-baseline justify-between gap-2"><span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]" title="The CONFIRMING digest — always SHA-256 no matter which quick algorithm the picker holds (the recovery-manifest integrity contract never changes). Seeing this row is not the quick setting being ignored: it is the second, independent tier">Full digests (SHA-256 confirm)</span><span className="tabular text-xs font-medium">{scan.FullDone.toLocaleString()} / {scan.FullTotal.toLocaleString()}</span></div>
                         <MiniBar done={scan.FullDone} total={scan.FullTotal} />
                       </div>
                       {scan.VerifyTotal > 0 && (
@@ -1259,7 +1244,7 @@ export function ScanSurface() {
                 )}
                 {stats.HardwareGpu && (
                   <StatCard title="GPU accelerator" icon={<Monitor className="size-3" aria-hidden="true" />}>
-                    <StatRow label={live.GpuActive ? "GPU accelerator" : live.GpuProbe ? "GPU probe" : "GPU"} value={live.GpuProbe ? `probing…${live.GpuProbeStartedAt > 0 && now > 0 ? ` ${Math.max(0, Math.round((now - live.GpuProbeStartedAt) / 1000))}s` : ""}` : live.GpuActive ? live.GpuLabel : live.GpuLabel ? `${live.GpuLabel} — CPU lanes` : "off / unavailable"} title={live.GpuProbe ? "The GPU worker is probing the machine's WebGPU adapter (requestAdapter + the compute-pipeline compile), raced against a 12-second timeout — the row names the adapter the moment the handshake lands, the refusal reason when it does not, and never hangs past the timeout. A warm session replays its cached handshake instantly: the probe runs once per session, not once per scan" : live.GpuActive ? "The WebGPU adapter serving the SHA-256 quick checksums in batched GPU dispatches — the fast, full and verify stages always run on the CPU lanes; an 'idle' note names why no job reached the GPU this scan (the digest cache served everything, or the quick algorithm is not SHA-256)" : "The reason the WebGPU lane refused — the CPU worker lanes carry the whole scan at full speed; a desktop shell booted with GPU acceleration disabled names that here"} />
+                    <StatRow label={live.GpuActive ? "GPU accelerator" : live.GpuProbe ? "GPU probe" : "GPU"} value={live.GpuProbe ? (live.GpuProbeStartedAt > 0 && now > 0 ? (() => { const elapsed = Math.max(0, Math.round((now - live.GpuProbeStartedAt) / 1000)); return elapsed <= 12 ? `probing… ${elapsed}s of 12s` : `probing… ${elapsed}s — retiring the lane`; })() : "probing…") : live.GpuActive ? live.GpuLabel : live.GpuLabel ? `${live.GpuLabel} — CPU lanes` : "off / unavailable"} title={live.GpuProbe ? "The GPU worker is probing the machine's WebGPU adapter (requestAdapter + requestDevice + the compute-pipeline compile) against ONE overall 12-second budget — the row names the adapter the moment the handshake lands, the refusal reason when it does not, and never probes past the budget (a slow driver can never stack two 12-second waits the way the old per-step races did). A crashed lane respawns and re-probes with its OWN fresh budget — the counter re-bases, so 'Ns of 12s' always measures the current boot — and a pool-side watchdog retires a silent wedge at 15 seconds. A warm session replays its cached handshake instantly: the probe runs once per session, not once per scan" : live.GpuActive ? "The WebGPU adapter serving the SHA-256 quick checksums in batched GPU dispatches — the fast, full and verify stages always run on the CPU lanes; an 'idle' note names why no job reached the GPU this scan (the digest cache served everything, or the quick algorithm is not SHA-256)" : "The reason the WebGPU lane refused — the CPU worker lanes carry the whole scan at full speed; a desktop shell booted with GPU acceleration disabled names that here"} />
                     <StatRow label="GPU jobs served" value={live.GpuJobsServed > 0 ? live.GpuJobsServed.toLocaleString() : "0"} title="The quick-checksum jobs the GPU lane has actually served this scan — an engaged adapter that served zero names why it stayed idle (the digest cache answered everything, or the quick algorithm is not SHA-256)" />
                     <StatRow label="GPU share of quick" value={live.GpuActive && live.GpuJobsServed > 0 ? `${Math.round((live.GpuJobsServed / Math.max(1, live.QuickDone + live.StreamedQuick)) * 100)}%` : "—"} title="The accelerator's share of the quick checksums completed so far (the streamed pre-hashes included); the rest rode the CPU worker lanes" />
                     <StatRow label="Batching" value={live.GpuActive ? "up to 256 files / 16 MiB per dispatch" : "—"} title="The GPU lane's dispatch batching — one workgroup per file, capped at 256 staged files or 16 MiB per dispatch with a 12 ms flush hold" />
@@ -1285,13 +1270,14 @@ export function ScanSurface() {
                 )}
               </div>
             )}
-            {/* The performance graphs row — the last minute of the scan as three charts (items per second, bytes per second, the lane allocation). */}
+            {/* The performance graphs row — the last minute of the scan as three charts (items per second, bytes per second, the lane allocation). A PAUSED scan FREEZES the window (no zero bars slide in) and the header names the pause so the still chart reads as intentional, not stuck. */}
             {stats.Master && stats.Graphs && (
               <div className="mt-2 rounded border bg-[var(--surface)] p-2.5">
                 <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                   <Gauge className="size-3" aria-hidden="true" />
                   Performance graphs
                   <span className="font-normal normal-case">· the last {Math.max(2, rateHistory.length)} seconds</span>
+                  {live.Paused && <span className="rounded border border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_12%,transparent)] px-1.5 py-0.5 text-[9px] font-medium normal-case text-[var(--warning)]" title="The scan is paused — the graphs hold their last real second instead of sliding flat zero bars; resume restarts the sampling without a spike">paused — frozen window</span>}
                 </div>
                 {/* The five-chart row: four on a laptop, five on a wide desktop — every chart carries its own average so the row reads without cross-referencing. */}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-5">
@@ -1346,3 +1332,75 @@ export function ScanSurface() {
       </div>
  );
   }
+
+/** The always-mounted scan-progress mirror (E25/E26): the document title and the desktop shell's taskbar button carry the live stage + percent from ONE shell-level writer that never unmounts mid-run. This surface used to live inside ScanSurface — the completion tab jump to Results unmounted it, so the taskbar button stayed lodged at the last stage ratio forever (the 80%-stuck report) and the tab title never reset. Throttled to whole percents so the title setter and the IPC never ride the 8-10 Hz store ticks. */
+export function ScanProgressMirror() {
+  // The state + actions.
+  const ide = useIde();
+  // The live statistics store subscription (the mirror reads the hot figures without re-rendering anything else).
+  const liveStats = useLiveScanStats();
+  // The scanning flag (the IDE context's phase — the terminal phases are done, cancelled, error and idle).
+  const scanning = IsScanning(ide.scan);
+  // The live values through a ref (the terminal effect reads the LATEST figures on its flip without re-running per tick).
+  const liveRef = React.useRef(liveStats);
+  liveRef.current = liveStats;
+  // The last title written (the whole-percent change gate).
+  const writtenRef = React.useRef("");
+  // The completion-flash timer (a finished scan shows the full bar for a moment before the clear — the taskbar reads "finished", not "stuck").
+  const flashRef = React.useRef<number | null>(null);
+  // The terminal-path clear: fires the moment scanning flips false from ANY surface — completion, cancel, error or reset — and always restores the title and the taskbar button, never lodging at the last stage ratio.
+  React.useEffect(() => {
+    if (scanning) {
+      return undefined;
+    }
+    // The desktop bridge (absent in the plain browser — the title half still applies).
+    const bridge = GetDesktopBridge();
+    if (writtenRef.current) {
+      document.title = "DupeXam";
+      writtenRef.current = "";
+    }
+    if (ide.scan.Phase === "done" && bridge?.setProgress) {
+      // The completion flash: the full bar for 1.5 s, then the clear.
+      void bridge.setProgress(1);
+      flashRef.current = window.setTimeout(() => {
+        flashRef.current = null;
+        if (bridge.setProgress) {
+          void bridge.setProgress(-1);
+        }
+      }, 1500);
+      return () => {
+        // The flip-away cleanup cancels a pending flash AND clears the bar (idempotent — a later scan re-arms its own bar).
+        if (flashRef.current !== null) {
+          window.clearTimeout(flashRef.current);
+          flashRef.current = null;
+        }
+        if (bridge.setProgress) {
+          void bridge.setProgress(-1);
+        }
+      };
+    }
+    if (bridge?.setProgress) {
+      void bridge.setProgress(-1);
+    }
+    return undefined;
+  }, [scanning, ide.scan.Phase]);
+  // The live half: while a scan runs, write the title + the taskbar ratio on whole-percent changes (the store ticks 8-10 Hz; the setters only ride the changes).
+  React.useEffect(() => {
+    if (!scanning) {
+      return;
+    }
+    const live = liveRef.current;
+    const pct = Math.round(live.ProgressRatio * 100);
+    const nextTitle = `${live.ProgressLabel || "Scanning"} — ${pct}% · DupeXam`;
+    if (nextTitle !== writtenRef.current) {
+      writtenRef.current = nextTitle;
+      document.title = nextTitle;
+      const bridge = GetDesktopBridge();
+      if (bridge?.setProgress) {
+        void bridge.setProgress(pct / 100);
+      }
+    }
+  });
+  // The mirror renders nothing — it only owns the two out-of-tree reflections.
+  return null;
+}

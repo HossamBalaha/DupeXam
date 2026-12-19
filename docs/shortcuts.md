@@ -2,10 +2,10 @@
 
 ```{admonition} TL;DR
 :class: tip
-Every shortcut in DupeXam 0.1.0, by scope, in three tables: 19 global bindings (palette, settings, tabs, scan, the strategy-aware select-all, undo, sidebar, panel, grouped/flat, theme cycling and mode toggle, focus mode, filter focus, row walking, the shortcuts dialog, and the escape cascade), 5 menubar-menu bindings, and 6 results-view bindings (sort, cycle column, flip direction, double-click, range select, the context menu). Use it when you need the exact chord for an action; the same map lives in the in-app ? dialog and in the Keyboard guide.
+Every shortcut in DupeXam 0.2.0, by scope, in three tables: 19 global bindings (palette, settings, tabs, scan, the strategy-aware select-all, undo, sidebar, panel, grouped/flat, theme cycling and mode toggle, focus mode, filter focus, row walking, the shortcuts dialog, and the escape cascade), 5 menubar-menu bindings, and 6 results-view bindings (sort, cycle column, flip direction, double-click, range select, the context menu). Use it when you need the exact chord for an action; the same map lives in the in-app ? dialog and in the Keyboard guide.
 ```
 
-{guilabel} Every shortcut in DupeXam 0.1.0, by scope.
+{guilabel} Every shortcut in DupeXam 0.2.0, by scope.
 
 ```{mermaid}
 flowchart TD
@@ -27,8 +27,8 @@ flowchart TD
 | Keys | Action |
 | --- | --- |
 | `Ctrl/⌘ + K` | Command palette (fuzzy list grouped into Navigate, Scan, View, App, Help, Selection, Strategies, Themes). |
-| `Ctrl/⌘ + ,` | Open the settings dialog (nine-tab vertical rail; the last tab is remembered). |
-| `Ctrl/⌘ + 1…2` | Switch the workspace tabs — Scan, Results. |
+| `Ctrl/⌘ + ,` | Open the settings dialog (ten-tab vertical rail; the last tab is remembered). |
+| `Ctrl/⌘ + 1…4` | Switch the workspace tabs — Scan, Results, the Smart Organizer, the cluster preview. |
 | `Ctrl/⌘ + Enter` | Run the scan of the granted roots. |
 | `Ctrl/⌘ + A` | Select every visible results member except the strategy keeper per group — the app owns the chord outside text fields (the browser's select-all stays inside text entry). |
 | `Ctrl/⌘ + Z` | Undo the last bulk selection change (the 10-deep stack). |

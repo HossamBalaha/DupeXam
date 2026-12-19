@@ -193,8 +193,8 @@ export interface ScanProgress {
 export interface OperationRecord {
   /** The operation id (OP-YYYYMMDD-HHMMSS-XXXXXX). */
   OpId: string;
-  /** The operation kind (ScanIssue marks per-file hash failures - the vanished/unreadable files the audit names). */
-  Kind: "MoveToFolder" | "Trash" | "Delete" | "Restore" | "ScanIssue";
+  /** The operation kind (ScanIssue marks per-file hash failures - the vanished/unreadable files the audit names; Organize marks the Smart Organizer's guarded moves). */
+  Kind: "MoveToFolder" | "Trash" | "Delete" | "Restore" | "ScanIssue" | "Organize";
   /** The created timestamp. */
   CreatedAt: number;
   /** The affected file count. */

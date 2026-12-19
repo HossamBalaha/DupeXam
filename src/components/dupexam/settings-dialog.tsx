@@ -16,7 +16,7 @@ import { HASH_ALGORITHMS, FindHashAlgo, HashAlgoHint, HashAlgoChips } from "@/li
 import { MultiPickField, EXCLUDE_ITEMS } from "@/components/dupexam/scan-view";
 import type { Settings } from "@/lib/dupexam/settings";
 import { WIZARD_DONE_KEY } from "@/lib/dupexam/config";
-import { Download, RotateCcw, Search, Upload, Save, HardDriveDownload, Palette, Accessibility, SlidersHorizontal, Gauge, FolderSearch, Bell, Database, ListTree, Wand2, Trash2, CornerDownLeft, Monitor } from "lucide-react";
+import { Download, RotateCcw, Search, Upload, Save, HardDriveDownload, Palette, Accessibility, SlidersHorizontal, Gauge, FolderSearch, Bell, Database, ListTree, Wand2, Trash2, CornerDownLeft, Monitor, Boxes } from "lucide-react";
 import { GetDesktopBridge, type DesktopShellConfig } from "@/lib/dupexam/fs-compat";
 import { DigestCacheEntryCount, ClearDigestCache } from "@/lib/dupexam/digest-cache";
 
@@ -200,14 +200,14 @@ function ThemeSwatch({ theme, active, onPick }: { theme: (typeof THEMES)[number]
 }
 
 /** The tab ids. */
-const TABS = ["appearance", "accessibility", "interface", "behavior", "performance", "scan", "notifications", "data", "desktop"] as const;
+const TABS = ["appearance", "accessibility", "interface", "behavior", "performance", "scan", "organization", "notifications", "data", "desktop"] as const;
 type Tab = (typeof TABS)[number];
 
 /** The tab display names. */
-const TAB_LABELS: Record<Tab, string> = { appearance: "Appearance", accessibility: "Accessibility", interface: "Interface", behavior: "Behavior", performance: "Performance", scan: "Scan", notifications: "Notifications", data: "Data", desktop: "Desktop" };
+const TAB_LABELS: Record<Tab, string> = { appearance: "Appearance", accessibility: "Accessibility", interface: "Interface", behavior: "Behavior", performance: "Performance", scan: "Scan", organization: "Organization", notifications: "Notifications", data: "Data", desktop: "Desktop" };
 
 /** The tab icons (every rail row carries its glyph). */
-const TAB_ICONS: Record<Tab, React.ComponentType<{ className?: string }>> = { appearance: Palette, accessibility: Accessibility, interface: SlidersHorizontal, behavior: ListTree, performance: Gauge, scan: FolderSearch, notifications: Bell, data: Database, desktop: Monitor };
+const TAB_ICONS: Record<Tab, React.ComponentType<{ className?: string }>> = { appearance: Palette, accessibility: Accessibility, interface: SlidersHorizontal, behavior: ListTree, performance: Gauge, scan: FolderSearch, organization: Boxes, notifications: Bell, data: Database, desktop: Monitor };
 
 /** One flat search-index entry: every setting row registers here (the search, the results list and the jump all read this index). */
 interface SettingIndexEntry {
@@ -288,6 +288,15 @@ function BuildSettingsIndex(strategyLabelOf: (id: string) => string, themeLabelO
     { key: "desktop-channel", tab: "desktop", label: "Update channel", keywords: "desktop update channel stable beta pre-release releases", hint: "Where the desktop release feed looks — Stable tracks the published releases; Beta tracks pre-releases. Saved to the user-writable config", valueFrom: () => desktopValueOf("channel") },
     { key: "desktop-gpu", tab: "desktop", label: "GPU fallback", keywords: "desktop gpu graphics hardware acceleration software rendering drivers broken", hint: "For machines with broken graphics drivers: disable hardware acceleration entirely (software rendering — the most compatible). Applied at the next launch", valueFrom: () => desktopValueOf("gpu") },
     { key: "desktop-angle", tab: "desktop", label: "ANGLE backend", keywords: "desktop angle backend gl d3d11 vulkan swiftshader webgl drivers", hint: "Pick a specific ANGLE backend for broken-driver machines; the default uses the driver's own choice. Applied at the next launch", valueFrom: () => desktopValueOf("angle") },
+    { key: "org-jaccard", tab: "organization", label: "Jaccard floor", keywords: "organizer jaccard similarity minhash text fingerprint threshold floor", hint: "The similarity floor for the textual fingerprinting and MinHash-LSH techniques (0.1-0.95)", valueFrom: (s) => s.organization.jaccardFloor.toFixed(2) },
+    { key: "org-simhash", tab: "organization", label: "SimHash Hamming ceiling", keywords: "organizer simhash hamming distance bits structural threshold ceiling", hint: "The bit-difference ceiling for the SimHash structural technique (0-24 bits)", valueFrom: (s) => String(s.organization.simhashBits) },
+    { key: "org-histogram", tab: "organization", label: "Histogram distance ceiling", keywords: "organizer image color histogram bhattacharyya distance palette threshold ceiling", hint: "The Bhattacharyya distance ceiling for the image color-histogram technique (0.05-0.9)", valueFrom: (s) => s.organization.histogramDistance.toFixed(2) },
+    { key: "org-markov", tab: "organization", label: "Markov distance ceiling", keywords: "organizer markov hellinger distance spectral profile byte-flow threshold ceiling", hint: "The Hellinger distance ceiling for the Markov spectral-profile technique (0.05-0.9)", valueFrom: (s) => s.organization.markovDistance.toFixed(2) },
+    { key: "org-byte-sample", tab: "organization", label: "Content sample budget", keywords: "organizer sample bytes head budget fingerprint entropy simhash markov magic kb", hint: "The head bytes the fingerprint lanes read per file (2-64 KB)", valueFrom: (s) => `${s.organization.byteSampleKb} KB` },
+    { key: "org-text-sample", tab: "organization", label: "Text sample budget", keywords: "organizer text sample characters tokens jaccard minhash words", hint: "The sampled characters the text techniques tokenize (256-16,384)", valueFrom: (s) => s.organization.textSampleChars.toLocaleString() },
+    { key: "org-destination", tab: "organization", label: "Destination folder", keywords: "organizer destination folder organized root _Organized default", hint: "The folder inside the granted root the organized trees land in (the organizer dialog can override it per run)", valueFrom: (s) => s.organization.destinationFolder },
+    { key: "org-conflict", tab: "organization", label: "Name-conflict policy", keywords: "organizer conflict policy suffix skip overwrite name", hint: "What the organized moves do when the destination already has a same-name file", valueFrom: (s) => s.organization.conflictPolicy },
+    { key: "org-dry-run", tab: "organization", label: "Dry run by default", keywords: "organizer dry run safe preview default", hint: "The organizer dialog opens with the dry-run toggle pre-checked", valueFrom: (s) => (s.organization.dryRunDefault ? "On" : "Off") },
   ];
   return index;
 }
@@ -316,8 +325,8 @@ function SettingsSkeleton() {
 }
 
 /** The exported settings dialog. */
-/** The committed-on-blur numeric field: typing edits a local draft; the clamped value persists when the field blurs or Enter confirms (the old per-keystroke clamp rewrote "1" to 90 before "100" could ever be typed). */
-function NumberField({ value, min, max, onCommit, ariaLabel, className }: { value: number; min: number; max: number; onCommit(value: number): void; ariaLabel: string; className?: string }) {
+/** The committed-on-blur numeric field: typing edits a local draft; the clamped value persists when the field blurs or Enter confirms (the old per-keystroke clamp rewrote "1" to 90 before "100" could ever be typed). The optional decimals row keeps fractional values (the organizer's distributional thresholds) — the historical rows keep their whole-number snap. */
+function NumberField({ value, min, max, decimals, onCommit, ariaLabel, className }: { value: number; min: number; max: number; decimals?: number; onCommit(value: number): void; ariaLabel: string; className?: string }) {
   // The local draft (keeps the typed text until the commit).
   const [draft, setDraft] = React.useState(String(value));
   // The external-value sync (a settings import or another surface changing the value refreshes the draft).
@@ -328,13 +337,14 @@ function NumberField({ value, min, max, onCommit, ariaLabel, className }: { valu
   const commit = () => {
     // The parsed draft.
     const parsed = Number(draft);
-    // The clamped result (an unparseable draft falls back to the current value — the field snaps back).
-    const clamped = Number.isFinite(parsed) ? Math.max(min, Math.min(max, Math.round(parsed))) : value;
+    // The clamped result (an unparseable draft falls back to the current value — the field snaps back; a decimals row rounds to its own precision instead of the whole-number snap).
+    const rounded = decimals === undefined ? Math.round(parsed) : Math.round(parsed * 10 ** decimals) / 10 ** decimals;
+    const clamped = Number.isFinite(parsed) ? Math.max(min, Math.min(max, rounded)) : value;
     onCommit(clamped);
     setDraft(String(clamped));
   };
   return (
-    <Input type="number" min={min} max={max} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } if (event.key === "Escape") { event.stopPropagation(); setDraft(String(value)); } }} className={className} aria-label={ariaLabel} />
+    <Input type="number" min={min} max={max} step={decimals === undefined ? 1 : 10 ** -decimals} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } if (event.key === "Escape") { event.stopPropagation(); setDraft(String(value)); } }} className={className} aria-label={ariaLabel} />
   );
 }
 
@@ -538,6 +548,7 @@ export function SettingsDialog() {
       behavior: [{ id: "behavior-sec-actions", label: "Actions" }],
       performance: [{ id: "performance-sec-workers", label: "Hashing" }],
       scan: [{ id: "scan-sec-filters", label: "Filters" }, { id: "scan-sec-matching", label: "Matching" }],
+      organization: [{ id: "organization-sec-thresholds", label: "Thresholds" }, { id: "organization-sec-samples", label: "Samples" }, { id: "organization-sec-contract", label: "Destination" }],
       notifications: [{ id: "notifications-sec-channels", label: "Channels" }, { id: "notifications-sec-voice", label: "Voice" }],
       data: [{ id: "data-sec-log", label: "Log" }, { id: "data-sec-history", label: "History" }],
       desktop: [{ id: "desktop-sec-shell", label: "Shell" }],
@@ -548,13 +559,17 @@ export function SettingsDialog() {
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && ide.settingsOpen) {
+        // The nested-overlay handoff: a confirm/alert modal or a Radix dropdown floating OVER the settings dialog owns the key first (a Ctrl+Enter typed inside such an overlay — e.g. the footer's discard confirm — previously saved-and-closed the settings dialog UNDERNEATH it mid-interaction, leaving the confirm orphaned over a dead surface).
+        if (document.documentElement.dataset.modalOpen === "1" || document.querySelector("[data-radix-popper-content-wrapper], [role='menu'][data-state='open'], [role='listbox'][data-state='open']")) {
+          return;
+        }
         event.preventDefault();
         ide.CloseSettings();
         ide.Toast("Settings saved — every change is already persisted locally.", "success", "Saved");
       }
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the chord reads the open flag and the two actions only; ide itself is wider than needed.
   }, [ide.settingsOpen]);
   // The jump click (scrolls the section header into view inside the content column).
@@ -675,7 +690,8 @@ export function SettingsDialog() {
  ) : (
             <Tabs value={tab} onValueChange={(value) => switchTab(value as Tab)} className="flex min-h-0 flex-1 flex-row flex-1 gap-0">
               {/* The vertical rail (the accent left border on the active row, full-height border-r — the sidebar and the content area share the same background and radius). */}
-              <TabsList className="flex w-56 shrink-0 flex-col items-stretch justify-start gap-1 self-stretch border-r bg-transparent p-2">
+              {/* The rail collapses to a wrapping chip row below sm (a fixed 224px rail once left ~70px of content width on a 375px phone — every control overflowed to an unreachable horizontal scroll). */}
+              <TabsList className="flex w-full shrink-0 flex-wrap items-start justify-start gap-1 self-stretch border-b bg-transparent p-2 sm:w-56 sm:flex-nowrap sm:flex-col sm:border-b-0 sm:border-r">
                 {TABS.map((id) => {
                   // The rail icon.
                   const Icon = TAB_ICONS[id];
@@ -907,6 +923,41 @@ export function SettingsDialog() {
                       </Row>
                     </Section>
                   </TabsContent>
+                  <TabsContent value="organization" className="mt-0 self-start">
+                    <Section id="organization-sec-thresholds" title="The technique thresholds">
+                      <Row id="setting-row-org-jaccard" label="Jaccard floor" hint="The similarity floor for Textual Fingerprinting and MinHash-LSH Text Signatures (0.10-0.95; the organizer's slider overrides it per run)" keywords="organizer jaccard similarity minhash text fingerprint threshold floor">
+                        <NumberField value={settings.organization.jaccardFloor} min={0.1} max={0.95} decimals={2} onCommit={(value) => ide.UpdateSettings({ organization: { ...settings.organization, jaccardFloor: value } })} ariaLabel="The Jaccard similarity floor" className="h-8 w-24" />
+                      </Row>
+                      <Row id="setting-row-org-simhash" label="SimHash Hamming ceiling" hint="The bit-difference ceiling for SimHash Structural Similarity (0-24 bits; the organizer's slider overrides it per run)" keywords="organizer simhash hamming distance bits structural threshold ceiling">
+                        <NumberField value={settings.organization.simhashBits} min={0} max={24} onCommit={(value) => ide.UpdateSettings({ organization: { ...settings.organization, simhashBits: value } })} ariaLabel="The SimHash Hamming ceiling in bits" className="h-8 w-24" />
+                      </Row>
+                      <Row id="setting-row-org-histogram" label="Histogram distance ceiling" hint="The Bhattacharyya distance ceiling for Image Color Histograms (0.05-0.90; the organizer's slider overrides it per run)" keywords="organizer image color histogram bhattacharyya distance palette threshold ceiling">
+                        <NumberField value={settings.organization.histogramDistance} min={0.05} max={0.9} decimals={2} onCommit={(value) => ide.UpdateSettings({ organization: { ...settings.organization, histogramDistance: value } })} ariaLabel="The histogram distance ceiling" className="h-8 w-24" />
+                      </Row>
+                      <Row id="setting-row-org-markov" label="Markov distance ceiling" hint="The Hellinger distance ceiling for Markov Spectral Profiles (0.05-0.90; the organizer's slider overrides it per run)" keywords="organizer markov hellinger distance spectral profile byte-flow threshold ceiling">
+                        <NumberField value={settings.organization.markovDistance} min={0.05} max={0.9} decimals={2} onCommit={(value) => ide.UpdateSettings({ organization: { ...settings.organization, markovDistance: value } })} ariaLabel="The Markov distance ceiling" className="h-8 w-24" />
+                      </Row>
+                    </Section>
+                    <Section id="organization-sec-samples" title="The sample budgets">
+                      <Row id="setting-row-org-byte-sample" label="Content sample budget" hint="The head bytes every fingerprint lane reads per file (2-64 KB — the entropy, SimHash, Markov, magic-byte and metadata analyses all read the same one sample)" keywords="organizer sample bytes head budget fingerprint entropy simhash markov magic kb">
+                        <NumberField value={settings.organization.byteSampleKb} min={2} max={64} onCommit={(value) => ide.UpdateSettings({ organization: { ...settings.organization, byteSampleKb: value } })} ariaLabel="The content sample budget in KB" className="h-8 w-24" />
+                      </Row>
+                      <Row id="setting-row-org-text-sample" label="Text sample budget" hint="The sampled characters the text techniques tokenize into word sets (256-16,384)" keywords="organizer text sample characters tokens jaccard minhash words">
+                        <NumberField value={settings.organization.textSampleChars} min={256} max={16384} onCommit={(value) => ide.UpdateSettings({ organization: { ...settings.organization, textSampleChars: value } })} ariaLabel="The text sample budget in characters" className="h-8 w-24" />
+                      </Row>
+                    </Section>
+                    <Section id="organization-sec-contract" title="The destination contract">
+                      <Row id="setting-row-org-destination" label="Destination folder" hint="The folder inside the granted root the organized trees land in (the organizer dialog can override it per run)" keywords="organizer destination folder organized root _Organized default">
+                        <Input value={settings.organization.destinationFolder} onChange={(event) => ide.UpdateSettings({ organization: { ...settings.organization, destinationFolder: event.target.value } })} className="h-8 w-40 font-mono text-xs" aria-label="The organizer's destination folder" />
+                      </Row>
+                      <Row id="setting-row-org-conflict" label="Name-conflict policy" hint="What an organized move does when the destination already has a same-name file" keywords="organizer conflict policy suffix skip overwrite name">
+                        <Segmented value={settings.organization.conflictPolicy} onChange={(value) => ide.UpdateSettings({ organization: { ...settings.organization, conflictPolicy: value } })} ariaLabel="The organizer's name-conflict policy" options={[{ value: "suffix", label: "Suffix", hint: "name (1).ext" }, { value: "skip", label: "Skip", hint: "stays put" }, { value: "overwrite", label: "Overwrite", hint: "destination wins" }]} />
+                      </Row>
+                      <Row id="setting-row-org-dry-run" label="Dry run by default" hint="The organizer dialog opens with the dry-run toggle pre-checked" keywords="organizer dry run safe preview default">
+                        <Switch checked={settings.organization.dryRunDefault} onCheckedChange={(checked) => ide.UpdateSettings({ organization: { ...settings.organization, dryRunDefault: checked } })} />
+                      </Row>
+                    </Section>
+                  </TabsContent>
                   <TabsContent value="notifications" className="mt-0 self-start">
                     <Section id="notifications-sec-channels" title="Channels">
                       <Row id="setting-row-toasts" label="Toasts" hint="The corner notification cards (turning this off silences non-critical toasts)" keywords="toast notifications corner">
@@ -1057,9 +1108,13 @@ export function SettingsDialog() {
             if (!file) {
               return;
             }
-            const text = await file.text();
-            if (!ide.ImportSettingsText(text)) {
-              ide.Toast("That file is not a valid settings document.", "danger", "Import failed");
+            try {
+              const text = await file.text();
+              if (!ide.ImportSettingsText(text)) {
+                ide.Toast("That file is not a valid settings document.", "danger", "Import failed");
+              }
+            } catch {
+              ide.Toast("The file could not be read.", "danger", "Import failed");
             }
             // The input reset (picking the same file twice must re-fire the change).
             event.target.value = "";

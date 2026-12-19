@@ -1,6 +1,28 @@
-# Known issues and design notes — DupeXam 0.1.0
+# Known issues and design notes — DupeXam 0.2.0
 
-DupeXam 0.1.0 is the first release. This page states the deliberate design decisions and the platform limits of the current tree — the behaviors a reader might otherwise file as defects. Each note names the reason the behavior exists and, where one applies, the workaround. The unit suites (224 tests across 20 vitest files), the strict typecheck, the lint gate and the production build cover the behaviors described here.
+DupeXam 0.2.0 is the current release. This page states the deliberate design decisions and the platform limits of the current tree — the behaviors a reader might otherwise file as defects. Each note names the reason the behavior exists and, where one applies, the workaround. The unit suites (327 tests across 32 vitest files), the strict typecheck, the lint gate and the production build cover the behaviors described here.
+
+
+## 📋 Limits at a glance
+
+| # | Limit | Why it exists | The workaround |
+| --- | --- | --- | --- |
+| 1 | Firefox/Safari writes go through verified ZIP exports | Those browsers ship no File System Access API | Grant the folder on a Chromium browser, or unzip the export |
+| 2 | The quick-hash window samples the head/middle/tail | A full read of every file would cost the whole scan | The confirming full SHA-256 stage still reads every byte |
+| 3 | Similar-image matching is scored, not exact | Perceptual closeness is inherently fuzzy | Every pair still shows its score; exact pairs carry the ✓ mark |
+| 4 | The archive export caps at 2 GiB | The in-memory ZIP writer cannot stream to disk in a browser | Select fewer or smaller files, or dispose in batches |
+| 5 | Unsigned binaries trip SmartScreen/Gatekeeper | No purchased code-signing certificate | Verify the release checksums, then open past the prompt |
+
+```mermaid
+flowchart LR
+  A[Hit a limit?] --> B{Browser or desktop?}
+  B -->|Firefox/Safari| C[Read-only staging]
+  B -->|Chromium| D[Full read/write grant]
+  C --> E[Writes export as verified ZIP]
+  D --> F[Native moves + trash + reveals]
+  E --> G[Unzip once, re-grant on Chromium]
+  F --> H[Recovery manifest before every byte]
+```
 
 ## The engine
 
@@ -8,8 +30,20 @@ DupeXam 0.1.0 is the first release. This page states the deliberate design decis
 - **A stalled hash job settles as a failure.** Each job reports liveness — a `Start` ping when the lane begins it and a `Progress` ping per completed 8 MB chunk — and a job is abandoned only after two full minutes of zero progress. A slow-but-alive lane (a multi-gigabyte digest on a busy disk) never times out; a genuinely wedged lane (a silently hung network share) settles its in-flight job as a logged failure and is respawned, and the queued jobs behind it are requeued onto fresh lanes once. The alternative — a scan that waits forever on one unresponsive worker — is the worse trade.
 - **The similar score is an estimate.** Similar groups' wasted bytes are estimates (marked with `~` in the table and the footer), because near-duplicates are not byte-identical; the reclaimable figure only becomes exact for exact groups. The score blends name, size, time, extension and perceptual signals with the content-derived side weighted above name identity, and the "why did these match?" tooltip decomposes every group so the blend is never opaque.
 - **The perceptual pass covers images.** The dHash 8×8 pass runs over the image extensions the browser can decode (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.avif`); a decode failure degrades that pair to the name/size blend, never to an error.
-- **The enumeration checkpoint covers the tree, not the mid-stage cursor.** After an interrupted scan the sidebar offers to load the persisted enumerated tree — the resume needs the same roots granted again and continues with the hashing stages over the reloaded records. A stage interrupted halfway re-runs its stage; it does not resume at the exact file boundary.
+- **The enumeration checkpoint covers the tree, not the mid-stage cursor.** After an interrupted scan the sidebar offers to load the persisted enumerated tree — but only while the checkpoint's roots are still reachable (granted, or restorable from the saved session snapshot); a checkpoint with unreachable roots is discarded at boot without an offer. The resume continues with the hashing stages over the reloaded records. A stage interrupted halfway re-runs its stage; it does not resume at the exact file boundary.
 - **The persistent digest cache validates, it does not re-prove.** Every computed digest is remembered by its file path and re-served to a later scan while the path, the size AND the mtime still match (plus the root's disk path when both sides know one, inside the desktop shell). That is the same size-and-timestamp quick check rsync and every build cache use — fast, and fooled only by a file **replaced by another with the identical path, size and millisecond timestamp**. The byte-verification stage never consumes the cache (a verification run always reads real bytes), and **Settings ▸ Performance ▸ Persistent digest cache** turns the dictionary off or clears it for a from-disk re-proof; a store that refuses writes (private browsing) degrades to the in-scan memo with a logged warning.
+
+- **A GPU lane that handshakes and then fails is retired mid-scan, honestly.** The accelerator lane is a performance bonus, never a correctness dependency: a quick job that fails on the GPU re-dispatches onto a CPU lane, three consecutive failures retire the accelerator for the rest of the scan (the scan card and the log name the reason), and a scan whose digests still fail finishes as `Scan finished with failures` with the failed count — the tree is incomplete, not empty. On a machine whose driver misbehaves, turn Settings ▸ Performance ▸ GPU hashing to Off to skip the lane entirely; the CPU lanes carry identical results.
+- **The archive export cannot report per-file progress.** On Firefox and Safari the write dispositions degrade to a bundled ZIP download; the browser's download pipe reports no per-file ticks, so the wizard shows the disposition summary when it lands instead of a live strip — the wizard says so on the button's tooltip before you start. The OS-trash and native move paths on the desktop build carry their live strips as always.
+
+## The Smart Organizer's deliberate limits
+
+- **The organizer restructures in place; it never exports.** A folder granted through the browser's directory input on Firefox/Safari carries no writable handle and no native bridge — the organizer refuses with the reason instead of shipping a copy tree (organizing a read-only grant would silently leave a second folder behind). Use the desktop build or an FS-API grant (Chromium).
+- **The browser's creation dates are the modification dates.** The web platform exposes only `lastModified`; the By Creation Date technique reads the true filesystem birth time through the desktop bridge and falls back to the modification time in the plain browser — the plan's notes name the fallback every time.
+- **Content techniques cluster by a sample, not the whole file.** The fingerprint lanes read a 2-64 KB head sample (the same budget family the quick checksum uses) — two files that share their head but differ deep in the tail can cluster together. The organizer is a *clustering* tool, not a verdict: the scan pipeline remains the authority on byte equality.
+- **The representative clustering is order-stable greedy, not globally optimal.** The Jaccard, SimHash, histogram and Markov techniques join a file to the FIRST cluster whose founding representative is within the threshold (a deterministic, single-pass rule); a global minimum-spanning partition would need O(n²) comparisons. The same input always produces the same clusters — that determinism is the trade.
+- **MinHash-LSH estimates; it never claims exactness.** The 64-row signature estimates the Jaccard similarity with σ ≈ 0.062, and a band collision surfaces a candidate — the exact estimated similarity still gates every join, but two genuinely-similar documents can miss each other's bands by chance (P ≈ 0.22 at s = 0.6 with the default 16×4 banding).
+- **A cancelled analysis or run is honest, never clean.** A cancelled fingerprint pass stops dispatching but keeps the settled fingerprints; a cancelled move loop leaves the finished files moved — the manifest carries the per-entry truth (what moved, what skipped), and the undo replays exactly those.
 
 ## The browser limits
 
@@ -49,11 +83,11 @@ The items below are traced, real behaviors of the 0.1.0 tree that a reader could
 - **"Select every member" selects a different set per surface.** The group-cards view's Select button ticks only the filter-visible members of the group, while the table's group-head context menu and the Biggest-wins board's Select tick every member — including members a member-level filter hides. The keeper marks are protected on every surface; only the filter-hidden non-keeper members differ.
 - **Shift+Arrow extends over the flat filtered order.** The range extension walks the filtered file universe in file-index order, so under a non-natural sort or with pinned rows the crossed range is the index span, not the exact visual span between anchor and cursor.
 - **A disposition wizard opened during a running scan shows an armed progress strip on refusal.** The wizard's footer buttons pre-arm the progress bar before the action's own scan-guard refuses; the refusal toast names the lock and the wizard's controls disable, but the armed strip stays until the wizard is closed. Open the wizards with the scan idle (the toolbar buttons are meant for that flow).
-- **The native restore's already-restored check is existence-based.** The desktop restore treats an entry whose original path exists as "already restored" without re-verifying the size or re-reading a checksum — a same-name, different-content file at the original path reads as restored. The moved copy's own restore always carries the size guard, and the per-entry report names every assumption it made.
+- **Resolved in 0.2.0 — the check is now size-verified.** The desktop restore treats an entry whose original path exists as "already restored" without re-verifying the size or re-reading a checksum — a same-name, different-content file at the original path reads as restored. The moved copy's own restore always carries the size guard, and the per-entry report names every assumption it made.
 - **The desktop port probe is check-then-use.** The shell probes the port and releases it before the Next server binds moments later; the window loads only the resolved port and the preload-bridge sender gate refuses every IPC message from any other origin, so the consequence is a failed boot (never a foreign page with bridge access), but the probe cannot prove the port stayed free between the probe and the bind.
 - **The settings rows' toggle switches lack per-row screen-reader names.** The row labels are visually adjacent to every Switch, but the switch controls themselves do not carry their own `aria-label` — a screen reader announces "toggle" without the row's name on those rows (the dialog's search, tabs and every other control type carry theirs).
-- **The browser move loop has no per-record isolation.** The File-System-API move loop verifies each source before moving it, but one record's unexpected rejection mid-loop (a permissions flip between the verify and the move) abandons the remaining records in that run — every already-moved file still carries its recovery-manifest entry, so nothing is lost, but the tail of the list needs the disposition re-run for the un-moved remainder. The desktop native-move path carries its own per-record guards.
-- **The settings dialog's search-jump highlight timer is untracked.** A dialog closed within the jump-highlight window can fire its timer into the next open; the highlight merely appears a beat early on the next open — the skeleton settle timer beside it IS tracked and drains on unmount.
+- **Resolved in 0.2.0 — the loop now settles each record in isolation.** The File-System-API move loop verifies each source before moving it, but one record's unexpected rejection mid-loop (a permissions flip between the verify and the move) abandons the remaining records in that run — every already-moved file still carries its recovery-manifest entry, so nothing is lost, but the tail of the list needs the disposition re-run for the un-moved remainder. The desktop native-move path carries its own per-record guards.
+- **Resolved in 0.2.0 — the search-jump poll is cleared on unmount.** A dialog closed within the jump-highlight window can fire its timer into the next open; the highlight merely appears a beat early on the next open — the skeleton settle timer beside it IS tracked and drains on unmount.
 
 ## The export sidecar download can be refused by the browser
 

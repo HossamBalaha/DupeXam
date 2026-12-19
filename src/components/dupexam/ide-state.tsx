@@ -10,7 +10,7 @@ import { FindTheme, THEMES, ThemeToCssVars, ThemeFamilyOf, DefaultThemeForFamily
 import { EmptyFilter } from "@/lib/dupexam/results";
 import { APP_VERSION, LAYOUT_KEYS, TOUR_SEEN_KEY } from "@/lib/dupexam/config";
 import { ModalHost, useModals } from "@/components/dupexam/dialog-host";
-import { CreateScanRunner, IsScanning, LoadCheckpoint, LoadPresets, LoadSessionRootNames } from "./ide-scan";
+import { CheckpointRootsAccessible, ClearCheckpoint, CreateScanRunner, IsScanning, LoadCheckpoint, LoadPresets, LoadSessionRootNames } from "./ide-scan";
 import { SetLiveScanStats } from "@/lib/dupexam/scan-stats";
 import { CreateActions } from "./ide-actions";
 import type { IdeState, IdeContextValue } from "./ide-types";
@@ -19,7 +19,7 @@ import type { IdeState, IdeContextValue } from "./ide-types";
 export { ModalHost, useModals };
 
 /** The type layer re-exports (every importer keeps its path against the split store). */
-export type { AuxDialog, WorkspaceTab, WizardKind, Toast, IdeState, IdeActions, IdeContextValue, DispositionOptions, ScanCheckpoint } from "./ide-types";
+export type { AuxDialog, WorkspaceTab, WizardKind, Toast, IdeState, IdeActions, IdeContextValue, DispositionOptions, ScanCheckpoint, OrganizerSession } from "./ide-types";
 export type { StrategyPreview } from "./ide-scan";
 
 /** The one context. */
@@ -84,6 +84,12 @@ export function IdeProvider({ children }: { children: React.ReactNode }) {
     rangeAnchor: null,
     checkpoint: null,
     rootLoading: null,
+    organizerTechnique: null,
+    organizerTabOpen: false,
+    organizerPreviewOpen: false,
+    organizerSession: null,
+    treeVersion: 0,
+    resultsVersion: null,
   }));
 
   // The state mirror (the runner + the actions read the LIVE state through it — never a stale render closure).
@@ -197,12 +203,11 @@ export function IdeProvider({ children }: { children: React.ReactNode }) {
       if (localStorage.getItem(LAYOUT_KEYS.bottomOpen) === "closed") {
         setState((prev) => ({ ...prev, bottomOpen: false }));
       }
-      // The first-run guard: the VERY FIRST run (the guided tour's seen flag absent — the tour is the one surface that runs once on the first launch) always lands on the FIRST workspace tab — the Scan settings — so a stale persisted tab from an older session never hijacks the onboarding landing.
+      // The first-run guard: the VERY FIRST run (the guided tour's seen flag absent — the tour is the one surface that runs once on the first launch) always lands on the FIRST workspace tab — the Scan settings — so a stale persisted tab from an older session never hijacks the onboarding landing. Only the PERMANENT tabs persist: the organizer and preview tabs are closable surfaces, and a reload reopens neither (the persisted tab falls back to Scan when it names one).
       const firstRun = !localStorage.getItem(TOUR_SEEN_KEY);
-      const tab = firstRun ? "scan" : localStorage.getItem(LAYOUT_KEYS.tab);
-      if (tab === "scan" || tab === "results") {
-        setState((prev) => ({ ...prev, tab }));
-      }
+      const storedTab = firstRun ? "scan" : localStorage.getItem(LAYOUT_KEYS.tab);
+      const tab = storedTab === "results" || storedTab === "scan" ? storedTab : "scan";
+      setState((prev) => ({ ...prev, tab }));
     } catch {
       // Storage unavailable — session defaults.
     }
@@ -210,12 +215,20 @@ export function IdeProvider({ children }: { children: React.ReactNode }) {
     const timer = setTimeout(() => setState((prev) => ({ ...prev, booting: false })), 350);
     // The presets + session-root restore offer load: the boot effect fills both lists; the restore itself is an explicit user click.
     setState((prev) => ({ ...prev, presets: LoadPresets() }));
-    LoadSessionRootNames().then((names) => setState((prev) => ({ ...prev, sessionRootNames: names }))).catch(() => undefined);
-    // The resumable-checkpoint offer (the enumerated tree from an interrupted scan — the resume button rides the Scan sidebar).
-    LoadCheckpoint().then((checkpoint) => {
-      if (checkpoint) {
+    LoadSessionRootNames().then((names) => {
+      setState((prev) => ({ ...prev, sessionRootNames: names }));
+      // The resumable-checkpoint offer — LOADED ONLY WHEN ITS ROOTS ARE STILL REACHABLE: every root name must be restorable from a saved session snapshot (no root survives a reload except the input snapshots the restore chips serve; a checkpoint over FS-API roots or a dropped folder is dead on arrival, so it is discarded instead of surfacing a "grant these roots first" dead end). Detected internally at load — the resume surface (the Scan tab's offer card) never appears for an unreachable checkpoint.
+      LoadCheckpoint().then((checkpoint) => {
+        if (!checkpoint) {
+          return;
+        }
+        if (!CheckpointRootsAccessible(checkpoint.RootNames, [], names)) {
+          ClearCheckpoint().catch(() => undefined);
+          Logger.Info("The saved scan checkpoint was discarded", `its roots (${checkpoint.RootNames.join(", ")}) are not reachable this session — no grant and no saved snapshot carries their bytes`);
+          return;
+        }
         setState((prev) => ({ ...prev, checkpoint: { RootNames: checkpoint.RootNames, FileCount: checkpoint.Files.length, Stage: checkpoint.Stage, SavedAt: checkpoint.SavedAt } }));
-      }
+      }).catch(() => undefined);
     }).catch(() => undefined);
     return () => clearTimeout(timer);
   }, []);

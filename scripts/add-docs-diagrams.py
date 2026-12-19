@@ -108,7 +108,7 @@ flowchart TD
   ),
   (
     "settings.md",
-    "{guilabel} Every setting, its shape, and its default — persisted instantly in `localStorage` under the key `dupexam.settings.v1` (schema v4, deep-merged over defaults; an older file imports with a version warning and the missing sections fill from defaults).",
+    "{guilabel} Every setting, its shape, and its default — persisted instantly in `localStorage` under the key `dupexam.settings.v1` (schema v5, deep-merged over defaults; an older file imports with a version warning and the missing sections fill from defaults).",
     """
 ```{mermaid}
 flowchart TD

@@ -1,7 +1,10 @@
 # Release orchestration — the tag drives everything:
 #   1. the full verification gate (lint + typecheck + unit tests + the changelog gate),
-#   2. the production web build + the delivery archive,
-#   3. a DRAFT GitHub release — publishing stays a human action (review the draft, then publish),
+#   2. the production web build,
+#   3. a DRAFT GitHub release — the body is the version's own CHANGELOG.md section, attached
+#      byte-complete as the changelog-<version>.md asset (a tag release carries the desktop
+#      binaries and the changelog section ONLY — never a timestamped source archive whose name
+#      changes on every rebuild; the source is the tag itself),
 #   4. the desktop artifacts: THIS workflow dispatches release-desktop.yml (on the same
 #      tag ref) the moment the draft exists — the two workflows used to fire together on
 #      the tag push and race (the desktop matrix finished ~15 m in while this pipeline
@@ -32,7 +35,7 @@ jobs:
           bun-version: "1.3.14"
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Lint (budget-ratcheted)
+      - name: Lint
         run: bun run lint
       - name: Typecheck
         run: bun run typecheck
@@ -41,7 +44,7 @@ jobs:
       - name: Changelog gate (version + date + hygiene)
         run: node scripts/check-changelog.mjs
   build:
-    name: Production build + delivery archive
+    name: Production build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: verify
@@ -54,16 +57,10 @@ jobs:
           bun-version: "1.3.14"
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      # The standalone bundle must build BEFORE the tag run: a broken build would otherwise
+      # surface first in the desktop matrix, after the draft release already exists.
       - name: Build the standalone production bundle
         run: bun run build
-      - name: Build the delivery archive
-        run: python3 scripts/BuildZip.py
-      - name: Upload the archive as a workflow artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: delivery-archive
-          path: release/*.zip
-          if-no-files-found: error
   draft-release:
     name: Draft the release
     runs-on: ubuntu-latest
@@ -72,21 +69,18 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Download the delivery archive
-        uses: actions/download-artifact@v8
-        with:
-          name: delivery-archive
-          path: release
-      # The release body is built as FILES, never as a step output: the runner
-      # injects action inputs as env strings when it spawns the action's node
-      # process, and Linux caps ONE env string at 131,072 bytes (MAX_ARG_STRLEN)
-      # while the GitHub API also caps a release body at 125,000 characters —
-      # a big changelog section in one input string can exceed both. The body
-      # is the version's own CHANGELOG.md section (from its "## [" heading to
-      # the next one or EOF), and the whole CHANGELOG.md rides along as an asset.
+      # The release body is built as FILES, never as a step output: the runner injects action
+      # inputs as env strings when it spawns the action's node process, and Linux caps ONE
+      # env string at 131,072 bytes (MAX_ARG_STRLEN) while the GitHub API also caps a release
+      # body at 125,000 characters — a big changelog section in one input string can exceed
+      # both. The body is the version's own CHANGELOG.md section (from its "## [" heading to
+      # the next one or EOF); the same section rides along as the changelog-<version>.md
+      # asset so the release page and the repository never disagree.
       - name: Extract the version's changelog section
+        id: changelog
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           awk -v ver="$VERSION" '
             BEGIN { found = 0 }
             /^## \[/ {
@@ -99,6 +93,21 @@ jobs:
             echo "::error::No '## [$VERSION]' section found in CHANGELOG.md — the release body cannot be built."
             exit 1
           fi
+          # The body-size guard (GitHub caps a release body at 125,000 characters and the
+          # runner injects action inputs as env strings Linux caps at 131,072 bytes): an
+          # oversized section attaches byte-complete as the changelog-<version>.md asset
+          # while the BODY becomes the section's leading part plus a pointer to the asset —
+          # never a step that dies at process spawn with "Argument list too long" and no
+          # draft at all.
+          NOTES_BYTES=$(wc -c < release-notes.md)
+          if [ "$NOTES_BYTES" -gt 120000 ]; then
+            {
+              head -c 60000 release-notes.md
+              printf '\n\n---\n\nThe complete %s section — every item — is attached to this release as `changelog-%s.md` and lives in the repository at [CHANGELOG.md](../blob/%s/CHANGELOG.md). This page carries the leading part because GitHub caps one release body at 125,000 characters.\n' "$GITHUB_REF_NAME" "$VERSION" "$GITHUB_REF_NAME"
+            } > release-notes-trimmed.md
+            mv release-notes-trimmed.md release-notes.md
+          fi
+          cp release-notes.md "changelog-$VERSION.md"
           echo "release-notes.md: $(wc -c < release-notes.md) bytes"
       - name: Create the draft release
         uses: softprops/action-gh-release@v3
@@ -107,9 +116,10 @@ jobs:
           name: "${{ github.ref_name }}"
           tag_name: ${{ github.ref_name }}
           body_path: release-notes.md
-          files: |
-            release/*.zip
-            CHANGELOG.md
+          # The versioned changelog section rides along as the release's own asset — the
+          # desktop binaries attach from release-desktop.yml, and the source is the tag
+          # itself (a timestamped source archive never rides a tag release).
+          files: changelog-${{ steps.changelog.outputs.version }}.md
       # The desktop builds start HERE, not on the tag push: the desktop matrix runs ~15 m
       # while this pipeline needs verify + build before the draft exists, and the desktop
       # attach step's ~5 m poll loses that race even when every job is green. workflow_dispatch

@@ -68,6 +68,8 @@ jobs:
         env:
           NEXT_PAGES_BASE: /DupeXam
           NEXT_OUTPUT: export
+          # The site build opts into the measurement container; the desktop build never sets it (a build-time gate — the workbench ships zero third-party scripts).
+          NEXT_PUBLIC_SITE_MEASUREMENT: "1"
       - name: Assemble the deployment tree
         run: |
           cp -r public/. out/

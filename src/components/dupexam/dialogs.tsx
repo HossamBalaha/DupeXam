@@ -16,6 +16,7 @@ import { FormatBytes, FormatDate } from "@/lib/dupexam/utils";
 import { APP_NAME, APP_VERSION, PublicAsset } from "@/lib/dupexam/config";
 import { Selector, STRATEGIES, STRATEGY_CATEGORIES } from "@/lib/dupexam/selector";
 import { LogModalBody } from "@/components/dupexam/panels";
+import { RuleBuilderDialogBody } from "@/components/dupexam/rule-builder";
 
 /** The strategy mechanism texts (the "?" help modal — one plain-language explanation per strategy, phrased around the signal the code actually reads). */
 const STRATEGY_HELP: Record<string, string> = {
@@ -126,7 +127,8 @@ function StrategiesDialogBody() {
     if (!previewedId) {
       return [];
     }
-    const [plainId, protectRoot] = previewedId.split("::");
+    const previewedIdSepAt = previewedId.indexOf("::");
+    const [plainId, protectRoot] = previewedIdSepAt >= 0 ? [previewedId.slice(0, previewedIdSepAt), previewedId.slice(previewedIdSepAt + 2)] : [previewedId, ""];
     return ide.groups.slice(0, 30).map((group) => {
       const keepers = Selector.KeepersFor(group, ide.files, plainId, protectRoot ?? "");
       const keeperPaths = [...keepers].map((idx) => ide.files[idx]?.Path ?? "—");
@@ -181,7 +183,7 @@ function StrategiesDialogBody() {
           <div ref={previewRef} className="rounded border bg-[var(--surface)] p-2">
             <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px]">
               <Check className="size-3.5 shrink-0 text-[var(--success)]" aria-hidden="true" />
-              <span className="font-semibold">Preview: {STRATEGIES.find((strategy) => strategy.Id === previewedId.split("::")[0])?.Label}</span>
+              <span className="font-semibold">Preview: {STRATEGIES.find((strategy) => strategy.Id === (previewedId.indexOf("::") >= 0 ? previewedId.slice(0, previewedId.indexOf("::")) : previewedId))?.Label}</span>
               <span className="text-[var(--text-muted)]">— the first {previewGroups.length} of {ide.groups.length.toLocaleString()} group{ide.groups.length === 1 ? "" : "s"} with the keeper{previewGroups.some((entry) => entry.keepers.size > 1) ? "s" : ""} each would keep; pin one to mark it without applying the whole strategy.</span>
               <button type="button" onClick={() => setPreviewedId(null)} className="ml-auto shrink-0 rounded border px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--text)]">
                 Close the preview
@@ -261,8 +263,6 @@ function StrategiesDialogBody() {
 function RecoveryDialogBody() {
   // The state + actions.
   const ide = useIde();
-  // The picked manifest text.
-  const [text, setText] = React.useState("");
   // The root map (the destination + original roots re-granted for restore — the browser path).
   const [rootMap, setRootMap] = React.useState(new Map<string, FileSystemDirectoryHandle>());
   // The remembered-folders state — the desktop native path map (name → absolute path) recovered from the manifest's own recorded locations.
@@ -277,7 +277,7 @@ function RecoveryDialogBody() {
   const [verifyReport, setVerifyReport] = React.useState<{ Lines: string[]; OkCount: number; FailedCount: number; SkippedCount: number } | null>(null);
   // The manifest picker.
   const pickManifest = async (file: File) => {
-    // The file read + load (a deleted/unreadable pick surfaces as a toast — the old unguarded rejection left the dialog exactly as it was with zero feedback).
+    // The file read (a deleted/unreadable pick surfaces as a toast — the old unguarded rejection left the dialog exactly as it was with zero feedback; the loaded manifest's identity fields render through the store, the raw JSON never paints the dialog).
     let content = "";
     try {
       content = await file.text();
@@ -285,7 +285,6 @@ function RecoveryDialogBody() {
       ide.Toast(`The recovery file could not be read: ${String((error as Error)?.message ?? error)}`, "danger", "Load failed");
       return;
     }
-    setText(content);
     const loaded = ide.LoadRecoveryText(content);
     // The verify-only report rides along: the loaded manifest's counts + required roots, without a single grant.
     const manifest = RecoveryEngine.LoadText(content);
@@ -307,13 +306,14 @@ function RecoveryDialogBody() {
       // The existence probe per remembered folder (a folder that moved on disk falls back to the re-pick path).
       const missing: string[] = [];
       for (const [name, osPath] of rootPaths) {
-        const probe = await bridge.pathExists(osPath);
+        // The guarded probe (a rejected IPC call read as a missing folder — never an unhandled rejection that strands the dialog half-initialized).
+        const probe = await bridge.pathExists(osPath).catch(() => ({ Ok: false, Exists: false, IsDir: false }));
         if (probe.Ok !== true || probe.Exists !== true || probe.IsDir !== true) {
           missing.push(name);
         }
       }
       if (destinationPath) {
-        const probe = await bridge.pathExists(destinationPath);
+        const probe = await bridge.pathExists(destinationPath).catch(() => ({ Ok: false, Exists: false, IsDir: false }));
         if (probe.Ok !== true || probe.Exists !== true || probe.IsDir !== true) {
           missing.push(manifest.Destination?.Name ?? "destination");
         }
@@ -388,10 +388,13 @@ function RecoveryDialogBody() {
   // The grant-name validation (/: the missing names show BEFORE the restore runs — ValidateRecoveryRoots lists the manifest's required root names that are not yet granted).
   const grantedNames = [...rootMap.keys()];
   const missingRoots = manifest ? ValidateRecoveryRoots(manifest, grantedNames) : [];
-  // The restored lock (a fully successful restore settles the manifest — the restore triggers disable so a second click cannot re-risk the files; loading another manifest file resets it).
-  const restored = ide.recoveryRestored;
+  // The organizer-structure flag (an ORG- prefixed manifest is an organization's undo record — the badge names the technique, and the "move" phrasing becomes "organization" throughout).
+  const isOrganize = Boolean(manifest?.OperationId.startsWith("ORG-"));
+  // The restored lock (a fully successful restore settles the manifest — the restore triggers disable so a second click cannot re-risk the files; the DURABLE RestoredAt stamp extends the lock across sessions and reloads, not just this dialog's lifetime).
+  const restored = ide.recoveryRestored || manifest?.Restored === 1 || Boolean(manifest?.RestoredAt);
   return (
     <>
+      {/* The load row — the friendly one-line summary replaces the raw JSON snippet (the manifest card below already carries every identity field; a leading "{ FormatVersion": 1 …" fragment read as a broken field, not a summary). */}
       <div className="flex flex-wrap items-center gap-2">
         <label className="inline-flex h-8 cursor-pointer items-center rounded border bg-[var(--surface)] px-3 text-sm hover:bg-[var(--surface-hover)]">
           Load recovery file…
@@ -406,13 +409,23 @@ function RecoveryDialogBody() {
             event.target.value = "";
           }} />
         </label>
-        <Input value={text.slice(0, 80)} readOnly placeholder="No manifest loaded" className="h-8 flex-1 font-mono text-xs" />
+        {manifest ? (
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--text-muted)]" role="status">
+            {isOrganize ? "An organization's undo record" : "A move's undo record"} <span className="font-mono">{manifest.OperationId}</span> is loaded — {manifest.Entries.length.toLocaleString()} entries · {FormatBytes(manifest.Summary.TotalBytes)} · {manifest.Summary.Succeeded.toLocaleString()} moved · {restored ? <span className="font-medium text-[var(--warning)]">already used — fully restored{manifest.RestoredAt ? ` on ${new Date(manifest.RestoredAt).toLocaleDateString()}` : ""}, nothing left to recover</span> : <span>ready to restore</span>}. {restored ? "The restore buttons stay locked — this recovery already ran." : "Grant the folders below (or let the remembered ones resolve), then restore."}
+          </p>
+        ) : (
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--text-muted)]">Pick a <span className="font-mono">.recovery</span> manifest written by a move or an organization — its entries, sizes and restore options appear here.</p>
+        )}
       </div>
       {manifest ? (
         <div className="mt-3 rounded border bg-[var(--surface)] p-3 text-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-xs font-semibold">{manifest.OperationId}</span>
-            <span className="rounded bg-[var(--surface-hover)] px-2 py-0.5 text-[10px] uppercase">{manifest.Mode}</span>
+            <span className="flex items-center gap-1.5">
+              {/* The organization badge (an organizer manifest's structure — the destination card names the technique it recorded). */}
+              {isOrganize && <span className="rounded border border-[var(--primary)]/50 bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--primary)]" title="This manifest came from the Smart Organizer — its destination card names the technique; restoring returns every file to its exact pre-organization path">Organization</span>}
+              <span className="rounded bg-[var(--surface-hover)] px-2 py-0.5 text-[10px] uppercase">{manifest.Mode}</span>
+            </span>
           </div>
           {/* The application identity line — the manifest's own FormatVersion / Application / ApplicationVersion stamps, surfaced at load exactly as they are recorded (a recovery file from another tool or a future format version is visible BEFORE any restore runs). */}
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
@@ -448,7 +461,7 @@ function RecoveryDialogBody() {
  )}
           {/* The entries preview in its OWN bounded scroll box — the sticky header pins flush to the top of this box (a sticky thead with no bounded ancestor scrollport floated loose against the dialog's own scroll edge, detached from the table it heads). The table carries border-separate + border-spacing-0 because the preflight's collapsed borders break a pinned thead's offset in Chromium — the cells take over the row borders the <tr> can no longer paint in the separated model. */}
           <div className="mt-3 rounded border">
-            <div className="dupexam-scroll max-h-72 overflow-y-auto">
+            <div className="dupexam-scroll max-h-[30rem] overflow-y-auto">
             <table className="w-full border-separate border-spacing-0 text-xs">
               <thead className="sticky top-0 z-10 bg-[var(--surface-hover)] text-left text-[10px] uppercase text-[var(--text-muted)]">
                 <tr>
@@ -459,7 +472,7 @@ function RecoveryDialogBody() {
               <tbody>
                 {manifest.Entries.slice(0, 200).map((entry) => (
                   <tr key={entry.OriginalPath}>
-                    <td className="border-b p-1.5 font-mono">{entry.OriginalPath}</td>
+                    <td className="break-all border-b p-1.5 font-mono" title={entry.OriginalPath}>{entry.OriginalPath}</td>
                     <td className={`border-b p-1.5 ${entry.Status === "OK" ? "text-[var(--success)]" : entry.Status === "Skipped" ? "text-[var(--warning)]" : "text-[var(--danger)]"}`}>{entry.Status}</td>
                   </tr>
  ))}
@@ -483,7 +496,7 @@ function RecoveryDialogBody() {
           {ide.restoreReport && ide.restoreReport.length > 0 && (
             <div className="mt-2 rounded border">
               <div className="border-b bg-[var(--surface-hover)] px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">The last restore — {ide.restoreReport.filter((entry) => entry.Ok).length} OK · {ide.restoreReport.filter((entry) => !entry.Ok).length} failed</div>
-              <div className="dupexam-scroll max-h-40 p-2 font-mono text-[10px] leading-5">
+              <div className="dupexam-scroll max-h-56 p-2 font-mono text-[10px] leading-5">
                 {ide.restoreReport.slice(0, 200).map((entry, i) => (
                   <div key={`${entry.Path}-${i}`} className={`break-words ${entry.Ok ? "" : "text-[var(--danger)]"}`}>{entry.Line}</div>
  ))}
@@ -491,26 +504,30 @@ function RecoveryDialogBody() {
               </div>
             </div>
  )}
-          {/* The restored lock notice — a fully successful restore settles this manifest; the buttons below stay until a different file loads. */}
+          {/* The restored notices — TWO moments, two tones, plain language (the old text said "This manifest's restore flag reads 1" — a technical internal nobody should have to know). AFTER a restore this session completes (a report is on screen): the green completion line. At LOAD of a file that was already fully restored in an earlier session: the calm amber notice explaining WHY the buttons stay locked — not a red alarm, nothing is wrong. */}
           {restored && (
-            <div className="mt-2 rounded border border-[var(--success)] bg-[color-mix(in_srgb,var(--success)_8%,transparent)] px-2 py-1.5 text-xs" role="status">
-              This manifest was already restored — every entry settled OK. Load a different recovery file to restore again (the restore buttons below stay locked for this one).
+            <div className={`mt-2 rounded border px-2 py-1.5 text-xs ${ide.restoreReport && ide.restoreReport.length > 0 ? "border-[var(--success)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] text-[var(--success)]" : "border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_10%,transparent)] text-[var(--warning)]"}`} role={ide.restoreReport && ide.restoreReport.length > 0 ? "status" : "note"}>
+              {ide.restoreReport && ide.restoreReport.length > 0
+                ? "This recovery is complete — every file is back in place. There is nothing left to recover from this file; load a different recovery file if you need to restore again (the restore buttons stay locked for this one)."
+                : manifest.RestoredAt
+                  ? `This recovery file was already used — its files were put back on ${new Date(manifest.RestoredAt).toLocaleString()}. There is nothing left to recover here, so the restore buttons stay locked. Load a different recovery file to restore again.`
+                  : "This recovery file was already used — its files were put back earlier. There is nothing left to recover here, so the restore buttons stay locked. Load a different recovery file to restore again."}
             </div>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            {/* The desktop native restore FIRST — the remembered paths drive the native-fs bridge (no grants, no re-picks). */}
+            {/* The desktop native restore FIRST — the remembered paths drive the native-fs bridge (no grants, no re-picks). The button DISABLES while the dialog's own existence probe found the remembered folders missing (a doomed restore was once the offered primary action). */}
             {nativeRootPaths && nativeDestinationPath && (
-              <Button size="sm" onClick={() => void restoreNative()} disabled={restoring || restored} title={restored ? "This manifest was already restored — load a different recovery file to restore again." : "Restores every entry from the remembered destination folder back into the remembered original roots — the emptied destination folders are removed once the files are back"}>
+              <Button size="sm" onClick={() => void restoreNative()} disabled={restoring || restored || rememberedState?.Ready === false} title={restored ? "This manifest was already restored — load a different recovery file to restore again." : rememberedState?.Ready === false ? "The remembered folders no longer exist on disk — re-pick the folders below and use the restore-all path" : "Restores every entry from the remembered destination folder back into the remembered original roots — the emptied destination folders are removed once the files are back"}>
                 {restoring ? "Restoring…" : `Restore with the remembered folders (${nativeRootPaths.size + 1})`}
               </Button>
             )}
-            {/* The remembered browser handles — the move's own handle memory (one permission ask per folder instead of a fresh pick). */}
+            {/* The remembered browser handles — the move's own handle memory (one permission ask per folder instead of a fresh pick). Locked with the restore flag (a finished manifest never needs a folder again). */}
             {!nativeRootPaths && (
               <Button variant="outline" size="sm" onClick={() => void resolveRememberedFolders()} disabled={restored} title={restored ? "This manifest was already restored — load a different recovery file to restore again." : "Resolves the destination + root handles this move remembered in this browser (IndexedDB) — one permission prompt each instead of re-picking the folders"}>
                 Use the remembered folders…
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => void grantRoot()}>
+            <Button variant="outline" size="sm" onClick={() => void grantRoot()} disabled={restored} title={restored ? "This manifest was already restored — load a different recovery file to restore again." : "Grant a folder to restore into (the destination tree that received the move, and/or an original root)"}>
               + Grant a folder ({rootMap.size})
             </Button>
             <Button size="sm" disabled={rootMap.size === 0 || restoring || restored} onClick={() => { setRestoring(true); void ide.RestoreRecovery(rootMap).finally(() => setRestoring(false)); }} title={restored ? "This manifest was already restored — load a different recovery file to restore again." : missingRoots.length ? `Restore runs now, but entries under ${missingRoots.join(", ")} fail until those roots are granted under those names.` : "Grant the destination folder (the moved files) and the original root, then restore."}>
@@ -519,9 +536,9 @@ function RecoveryDialogBody() {
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">{nativeRootPaths && nativeDestinationPath ? "The desktop build restores over the remembered folder paths (the manifest recorded them at move time) and removes the emptied destination folders once every file is back — nothing to re-grant while those folders exist." : "Grant the destination folder that received the move first — the restore reads the moved files from there and writes them back into the original root. A single grant that holds both trees (the destination nested inside the original root) is enough. After a successful restore the emptied destination folders are removed."}</p>
         </div>
- ) : (
-        <p className="mt-3 rounded border border-dashed p-3 text-sm text-[var(--text-muted)]">Load an <code className="font-mono text-xs">OP-….recovery</code> manifest written by a move operation, re-grant the original roots (or let the remembered folders resolve), and restore every entry to its exact original path.</p>
- )}
+        ) : (
+          <p className="rounded border border-dashed p-2.5 text-sm text-[var(--text-muted)]">Load an <code className="font-mono text-xs">OP-….recovery</code> manifest written by a move — or an <code className="font-mono text-xs">ORG-….recovery</code> manifest written by the Smart Organizer (Organize ▸ Undo last organization loads the newest one for you) — re-grant the original roots (or let the remembered folders resolve), and restore every entry to its exact original path.</p>
+        )}
     </>
   );
 }
@@ -864,6 +881,11 @@ const AUX_META: Record<AuxBodyId, { title: string; description: string; render()
     description: "A deterministic 1,000-file tree with 200 planted duplicates and a ground-truth manifest — build it, grant it, scan it, and check the results against the planted truth without touching a real file.",
     render: () => <TestCorpusDialogBody />,
   },
+  rulebuilder: {
+    title: "The rule builder",
+    description: "Compose ordered rules — extensions, name substrings, regular expressions, size bands, true formats — each routing its matches into a folder; the organizer's Rule Builder technique runs the saved sets.",
+    render: () => <RuleBuilderDialogBody />,
+  },
 };
 
 /** The auxiliary dialog host: renders the active aux modal. */
@@ -883,17 +905,17 @@ export function AuxDialogs() {
   return (
     <Dialog open onOpenChange={(next) => !next && ide.CloseAux()}>
       <DialogContent className={`overflow-hidden p-0 ${width} ${logLayout ? "flex h-[80dvh] max-h-[86dvh] flex-col" : "max-h-[86dvh]"}`} aria-label={current.title}>
-        <DialogHeader className="border-b px-5 py-4 pr-12">
+        <DialogHeader className="border-b px-5 pb-2.5 pt-3.5 pr-12">
           <DialogTitle>{current.title}</DialogTitle>
           <DialogDescription>{current.description}</DialogDescription>
         </DialogHeader>
-        {/* The body area — the generic scroll box for every aux dialog EXCEPT the log (strategies runs taller — the card grid plus the pinned preview strip). */}
+        {/* The body area — the generic scroll box for every aux dialog EXCEPT the log (strategies runs taller — the card grid plus the pinned preview strip). The recovery body tightens its top edge: the header's own padding already separates the two, and a full py-4 above the Load button read as a dead band (the "extra margin above Load" report). */}
         {logLayout ? (
           <div className="flex min-h-0 flex-1 flex-col">
             {current.render()}
           </div>
         ) : (
-          <div className={`dupexam-scroll min-h-0 px-5 py-4 ${active === "strategies" ? "max-h-[66dvh]" : "max-h-[58dvh]"}`}>
+          <div className={`dupexam-scroll min-h-0 px-5 pb-4 pt-2 ${active === "strategies" ? "max-h-[66dvh]" : "max-h-[58dvh]"}`}>
             {current.render()}
           </div>
         )}
@@ -969,6 +991,10 @@ export function WizardDialog() {
       ide.Toast(`No File System Access API in this browser — exported ${outcome.Succeeded.toLocaleString()} file copies + the ${outcome.OpId}.recovery manifest to your downloads. The source folder was NOT modified.`, outcome.Failed ? "warning" : "info", "Move exported (not executed)");
       await ide.RefreshOperations();
       ide.CloseWizard();
+      return;
+    }
+    // The in-flight gate (the picker await leaves the window for a second click — the dialog's buttons only disable once progress arms, which happens AFTER the picker resolves; a second click raced a second picker + a second move over the same records).
+    if (progress !== null) {
       return;
     }
     // The destination grant.
@@ -1068,6 +1094,14 @@ export function WizardDialog() {
         {/* The move options — every control disabled while the operation runs (the choices were consumed when it started). */}
         {ide.wizard === "move" && (
           <div className={`space-y-1 text-sm ${progress !== null ? "pointer-events-none opacity-50" : ""}`}>
+            {/* The picked-destination preview — a long absolute path WRAPS (break-all) instead of forcing a horizontal scrollbar over the modal (the "bad modal" on deep trees); the browser-path pick runs the move immediately after the pick, so only the native pick shows this block. */}
+            {nativeDestination && (
+              <div className="mb-1 rounded border bg-[var(--surface-hover)] px-2.5 py-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">The destination</div>
+                <p className="mt-0.5 break-all font-mono text-[11px] leading-relaxed" title={nativeDestination.NativePath}>{nativeDestination.NativePath}</p>
+                <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">The recovery manifest lands beside the moved files and remembers this folder — the restore needs no re-grant while it exists.</p>
+              </div>
+            )}
             <label className="flex items-center gap-3 py-1.5">
               <span className="w-40 text-[var(--text-muted)]">Folder structure</span>
               <Switch checked={structureMode === "preserve"} onCheckedChange={(checked) => setStructureMode(checked ? "preserve" : "flatten")} disabled={progress !== null} />
@@ -1138,22 +1172,22 @@ export function WizardDialog() {
           </Button>
           {ide.wizard === "move" && (
             nativeDestination ? (
-              <Button onClick={() => { if (!dryRun) { setProgress({ Done: 0, Total: records.length, Last: "" }); } void ide.ExecuteMove(nativeDestination, structureMode, conflictPolicy, { DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).catch((error: unknown) => { setProgress(null); ide.Toast(`The move failed: ${String((error as Error)?.message ?? error)}`, "danger", "Move failed"); }); }} disabled={!records.length || progress !== null} title={`Moves the ${records.length.toLocaleString()} files into ${nativeDestination.NativePath} — a checksum-protected recovery manifest lands beside them, and the restore remembers the folder paths`}>
-                Move {records.length.toLocaleString()} files to {nativeDestination.NativeName}
+              <Button onClick={() => { if (progress !== null) { return; } setProgress({ Done: 0, Total: records.length, Last: "" }); void ide.ExecuteMove(nativeDestination, structureMode, conflictPolicy, { DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The move failed: ${String((error as Error)?.message ?? error)}`, "danger", "Move failed"); }); }} disabled={!records.length || progress !== null} title={`Moves the ${records.length.toLocaleString()} files into ${nativeDestination.NativePath} — a checksum-protected recovery manifest lands beside them, and the restore remembers the folder paths`}>
+                <span className="min-w-0 max-w-56 truncate">Move {records.length.toLocaleString()} files to {nativeDestination.NativeName}</span>
               </Button>
             ) : (
               <Button onClick={() => void pickDestination()} disabled={!records.length || progress !== null}>
-                Pick destination & move
+                Pick destination &amp; move
               </Button>
             )
  )}
           {ide.wizard === "trash" && (
-            <Button onClick={() => { if (!HasFsApi()) { ide.Toast("No File System Access API in this browser — the trash runs as the bundled export (copies + the recovery manifest to your downloads).", "info", "Export path"); } if (!dryRun) { setProgress({ Done: 0, Total: records.length, Last: "" }); } void ide.ExecuteTrash(HasFsApi() ? trashRoot : null, { DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).catch((error: unknown) => { setProgress(null); ide.Toast(`The trash failed: ${String((error as Error)?.message ?? error)}`, "danger", "Trash failed"); }); }} disabled={!records.length || (HasFsApi() && !trashRoot) || progress !== null} title={HasFsApi() ? "Moves the selection into the .dupexam-trash folder under the picked root (the OS trash on the desktop build)" : "Exports copies + the recovery manifest — the source folder stays untouched"}>
+            <Button onClick={() => { if (progress !== null) { return; } if (!HasFsApi()) { ide.Toast("No File System Access API in this browser — the trash runs as the bundled export (copies + the recovery manifest to your downloads; the export reports no per-file progress and cannot be cancelled mid-archive).", "info", "Export path"); } setProgress({ Done: 0, Total: records.length, Last: "" }); void ide.ExecuteTrash(HasFsApi() ? trashRoot : null, { DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The trash failed: ${String((error as Error)?.message ?? error)}`, "danger", "Trash failed"); }); }} disabled={!records.length || (HasFsApi() && !trashRoot) || progress !== null} title={HasFsApi() ? "Moves the selection into the .dupexam-trash folder under the picked root (the OS trash on the desktop build)" : "Exports copies + the recovery manifest — the source folder stays untouched (the archive download cannot report per-file progress)"}>
               {HasFsApi() ? `Move ${records.length.toLocaleString()} files to trash` : `Export ${records.length.toLocaleString()} file copies`}
             </Button>
           )}
           {ide.wizard === "delete" && (
-            <Button variant="destructive" onClick={() => { if (!dryRun) { setProgress({ Done: 0, Total: records.length, Last: "" }); } void ide.ExecuteDelete({ DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).catch((error: unknown) => { setProgress(null); ide.Toast(`The delete failed: ${String((error as Error)?.message ?? error)}`, "danger", "Delete failed"); }); }} disabled={(confirmText.trim().toUpperCase() !== "DELETE" && !dryRun) || progress !== null} title={dryRun ? "The dry run renders the removal list without the typed gate — nothing is deleted" : "Type DELETE first — the permanent removal needs the typed confirmation"}>
+            <Button variant="destructive" onClick={() => { if (progress !== null) { return; } setProgress({ Done: 0, Total: records.length, Last: "" }); void ide.ExecuteDelete({ DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The delete failed: ${String((error as Error)?.message ?? error)}`, "danger", "Delete failed"); }); }} disabled={(confirmText.trim().toUpperCase() !== "DELETE" && !dryRun) || progress !== null} title={dryRun ? "The dry run renders the removal list without the typed gate — nothing is deleted" : "Type DELETE first — the permanent removal needs the typed confirmation"}>
               {dryRun ? `Dry-run the ${records.length.toLocaleString()} removals` : "Delete permanently"}
             </Button>
           )}
@@ -1172,6 +1206,7 @@ export function ShortcutsDialog() {
     ["Ctrl/⌘ + K", "Open the command palette"],
     ["Ctrl/⌘ + ,", "Open settings"],
     ["Ctrl/⌘ + 1/2", "Go to the Scan / Results tab"],
+    ["Ctrl/⌘ + 3/4", "The Smart Organizer / the cluster preview tab"],
     ["Ctrl/⌘ + ↵", "Run the scan (the File menu's chord)"],
     ["Ctrl/⌘ + Z", "Undo the last selection change"],
     ["Ctrl/⌘ + B", "Toggle the sources sidebar"],
@@ -1231,7 +1266,7 @@ export function AboutDialog() {
             </div>
           </div>
           <p className="text-xs text-[var(--text-muted)]">
-            The workbench: a seven-menu menubar over a resizable Sources sidebar (roots, criteria, run controls), a tabbed Scan / Results workspace, a resizable output panel, and the Strategies / Recovery / Operations / Log / Wasted-by-folder modals under Tools. Detection runs the staged pipeline — enumeration and size grouping, the sampled quick checksums, the confirming full SHA-256, exact grouping, optional byte verification, optional similar matching with 21 selection strategies, recoverable dispositions and audit logging — entirely in the browser, no uploads. Scans read real folders through the File System Access API (Chromium) or the browser's directory input (Firefox/Safari); there is no synthetic data path. Write dispositions need the API — on Firefox/Safari, Move and Trash export a bundled ZIP of copies plus the recovery manifest (the source folder is never touched), while Delete is refused with the reason.
+            The workbench: an eight-menu menubar over a resizable Sources sidebar (roots, criteria, run controls), a tabbed Scan / Results workspace, a resizable output panel, the Strategies / Recovery / Operations / Log / Wasted-by-folder modals under Tools, and the Smart Organizer's fourteen deterministic techniques under Organize. Detection runs the staged pipeline — enumeration and size grouping, the sampled quick checksums, the confirming full SHA-256, exact grouping, optional byte verification, optional similar matching with 21 selection strategies, recoverable dispositions and audit logging — entirely in the browser, no uploads. Scans read real folders through the File System Access API (Chromium) or the browser's directory input (Firefox/Safari); there is no synthetic data path. Write dispositions need the API — on Firefox/Safari, Move and Trash export a bundled ZIP of copies plus the recovery manifest (the source folder is never touched), while Delete is refused with the reason.
           </p>
         </div>
       </DialogContent>
@@ -1296,7 +1331,7 @@ export function ToastStack() {
     danger: "border-[var(--danger)]",
   };
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">
+    <div role={ide.settings.notifications.voice ? undefined : "status"} aria-live={ide.settings.notifications.voice ? "off" : "polite"} className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">
       {ide.toasts.length > 1 && (
         <div className="pointer-events-auto flex justify-end">
           <button type="button" onClick={() => ide.toasts.forEach((toast) => ide.DismissToast(toast.Id))} className="rounded border bg-[var(--surface)] px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--text)]" aria-label="Clear every notification">
@@ -1305,7 +1340,8 @@ export function ToastStack() {
         </div>
       )}
       {ide.toasts.map((toast) => (
-        <div key={toast.Id} onMouseEnter={() => setHoveredId(toast.Id)} onMouseLeave={() => { setHoveredId(null); ide.ExtendToast(toast.Id); }} className={`pointer-events-auto flex items-start gap-2 rounded border bg-[var(--surface)] p-3 text-sm shadow-lg ${tones[toast.Level]}`} role={ide.settings.notifications.voice ? undefined : "status"} aria-live={ide.settings.notifications.voice ? "off" : "polite"}>
+        <div key={toast.Id} onMouseEnter={() => setHoveredId(toast.Id)} onMouseLeave={() => { setHoveredId(null); ide.ExtendToast(toast.Id); }} className={`pointer-events-auto flex items-start gap-2 rounded border bg-[var(--surface)] p-3 text-sm shadow-lg ${tones[toast.Level]}`}>
+          {/* The card is a PLAIN child of the stack's live region — a per-card role="status" made every dismissal remount the subtree and screen readers re-announced every surviving card (the stack container above carries the ONE live region). */}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-semibold">
               {toast.Title}

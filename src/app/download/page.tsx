@@ -22,10 +22,11 @@ import { SiteShell, SITE_LINKS } from "@/components/site/site-shell";
 export const metadata: Metadata = {
   title: "Download — desktop builds for Windows, macOS and Linux",
   description: "Portable executables and installers for Windows, macOS and Linux — the same DupeXam workbench as the browser, wrapped in an Electron window, with SHA-256 checksums published with every release.",
-  alternates: { canonical: "/download/" },
+  // The basePath rides EVERY URL this page stamps (metadataBase resolves relative URLs against the site root — without the prefix the canonical read https://…/download/ while sitemap.xml declares …/DupeXam/download/, and the og:image 404ed for every share scraper).
+  alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/download/` },
   // The page-level social card (without one, this page inherits the root layout's generic card whose url points at the landing page — a shared link to the download hub would preview the wrong surface).
-  openGraph: { title: "Download DupeXam — desktop builds", description: "Portable executables and installers for Windows, macOS and Linux, with per-release SHA-256 checksums and an in-browser Verify button.", type: "website", siteName: "DupeXam", url: "/download/", images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "DupeXam — the local-first duplicate file workbench" }] },
-  twitter: { card: "summary_large_image", title: "Download DupeXam — desktop builds", description: "Portable executables and installers for Windows, macOS and Linux, with per-release SHA-256 checksums.", images: ["/og-image.png"] },
+  openGraph: { title: "Download DupeXam — desktop builds", description: "Portable executables and installers for Windows, macOS and Linux, with per-release SHA-256 checksums and an in-browser Verify button.", type: "website", siteName: "DupeXam", url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/download/`, images: [{ url: `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/og-image.png`, width: 1200, height: 630, alt: "DupeXam — the local-first duplicate file workbench" }] },
+  twitter: { card: "summary_large_image", title: "Download DupeXam — desktop builds", description: "Portable executables and installers for Windows, macOS and Linux, with per-release SHA-256 checksums.", images: [`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/og-image.png`] },
 };
 
 /** Revalidate the whole page hourly — the release lookup cadence. */
@@ -227,7 +228,7 @@ const VERIFY_WIRING_SNIPPET = `
         if (!expected) return;
         button.disabled = true;
         var idle = "font-mono text-[11px] text-muted-foreground";
-        var good = "font-mono text-[11px] text-emerald-600 dark:text-emerald-400";
+        var good = "font-mono text-[11px] text-emerald-700 dark:text-emerald-400";
         var bad = "font-mono text-[11px] text-red-600 dark:text-red-400";
         paint(slot, "Verifying…", idle);
         try {
@@ -347,7 +348,8 @@ export default async function DownloadPage() {
   const verifyCommands = BuildVerifyCommands(resolved.Version);
   const released = ReleasedLabel(resolved);
   // The direct-download URL of one release artifact.
-  const artifactHref = (file: string) => `${RELEASES_URL}/download/${resolved.Tag}/${file}`;
+  // The direct artifact URL — but only when the release is LIVE. The bundled fallback (GitHub unreachable) must never fabricate per-artifact download URLs: they 404 until a release exists, so the buttons carry the user to the releases page, where the real list answers.
+  const artifactHref = (file: string) => (resolved.FromGitHub ? `${RELEASES_URL}/download/${resolved.Tag}/${file}` : RELEASES_URL);
   return (
     <SiteShell active="/download/">
       {/* ── Hero: the promise + the releases button ─────────── */}
@@ -365,7 +367,7 @@ export default async function DownloadPage() {
             ) : (
               <>
                 GitHub could not be reached from this server, so this page lists the version it was built with — the{" "}
-                <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-emerald-600 underline-offset-2 hover:underline dark:text-emerald-400">
+                <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-400">
                   Releases page
                 </a>{" "}
                 always carries the true latest.
@@ -405,7 +407,7 @@ export default async function DownloadPage() {
               <div key={os.Id} className="flex flex-col gap-4 rounded-2xl border border-border/60 bg-card p-5">
                 {/* Card header: icon, OS name, arch badge. */}
                 <div className="flex items-center gap-2.5">
-                  <os.Icon className="size-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <os.Icon className="size-5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                   <h3 className="text-[15px] font-semibold">{os.Title}</h3>
                   <span className="ml-auto rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{os.Subtitle}</span>
                 </div>
@@ -470,7 +472,7 @@ export default async function DownloadPage() {
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
             Every release ships a <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px]">checksums-&lt;platform&gt;.txt</code> file
             published alongside the artifacts on the{" "}
-            <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" aria-label="DupeXam releases on GitHub" className="font-medium text-emerald-600 underline-offset-2 hover:underline dark:text-emerald-400">
+            <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" aria-label="DupeXam releases on GitHub" className="font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-400">
               GitHub Releases page <ExternalLink className="inline size-3 align-baseline" aria-hidden="true" />
             </a>{" "}
             — the SHA-256 hash of each artifact exactly as CI produced it. Hash your download, compare it to the matching

@@ -65,7 +65,7 @@ flowchart LR
 | --- | --- | --- |
 | **Table** | The virtualized grouped/flat rows — the sortable header, the focus ring, Space/Enter keys; grouped member rows indent under their group head through a full-height vertical rail plus a wide branch elbow, sit on the plain page background with slightly softened text, while the group head carries the primary-tinted surface, an accent bar on its left edge and medium weight — the two levels read apart at a glance. | The precision pass: sorting, keyboard walks, dense review. |
 | **Cards** | One collapsible card per group (windowed by variable heights, inset 16 px from both viewport edges with a 12 px gap between consecutive cards — the borders never touch); the header carries the counts, sample, kind, wasted; pinned members float their card to the top; a collapsed card shows the dashed “N members hidden” note with breathing room above and below it. | Reading groups one at a time, comparing inside a card. |
-| **Gallery** | A thumbnail-strip card per group — up to 12 tiles per card, resolved lazily (an IntersectionObserver loads each file only as it scrolls into view). Images decode **off the main thread** (`createImageBitmap` → a 192×192 cover-cropped JPEG), so scrolling never waits on a multi-megapixel picture; videos render a **captured first frame** (the offscreen seek-and-draw poster with a play glyph), and a video whose frame cannot be captured — an undecodable codec, a vanished file, or a first frame that decodes to a uniform black/gray slate — renders the **video glyph tile instead** (an icon, never a blank or grayish square; the capture probes an 8×8 luminance grid and rejects flat frames by design). Every other type renders its typed glyph tile (no bytes fetched at all). Each tile carries a loading phase (the spinner) and a glyph fallback — never a blank or a frozen scroll — and the tick/cross badge sits on each corner with a right-click menu (reveal, copy, tick, select). | Photo and media libraries — you judge duplicates with your eyes. |
+| **Gallery** | A thumbnail-strip card per group — up to 12 tiles per card, resolved lazily (an IntersectionObserver loads each file only as it scrolls into view). Images decode **off the main thread** (`createImageBitmap` → a 192×192 cover-cropped JPEG), so scrolling never waits on a multi-megapixel picture; videos render a **captured first frame** (the offscreen seek-and-draw poster with a play glyph), and a video whose frame cannot be captured — an undecodable codec, a vanished file, or a first frame that decodes to a uniform black/gray slate — renders the **video glyph tile instead** (an icon, never a blank or grayish square; the capture probes an 8×8 luminance grid and rejects flat frames by design). Every other type renders its typed glyph tile (no bytes fetched at all). Each tile carries a loading phase (the spinner) and a glyph fallback — never a blank or a frozen scroll — and the tick/cross badge sits on each corner with a right-click menu (open file, reveal, copy, tick, select). | Photo and media libraries — you judge duplicates with your eyes. |
 | **Biggest wins** | One ranked row per group by reclaimable bytes — a proportional bar, the plain-language “N copies · each X — cleaning this frees Y” line, the tick/cross aggregates (`3✓ 2✗`), a **Select** button and the full right-click menu per row; the header names what cleaning the top ten frees. | Beginners and tidy-up drives: the few groups worth acting on first. |
 | **Overview** | The beginner dashboard — four totals cards (duplicate files, wasted bytes, exact vs. similar, the largest group), the where-the-waste-lives folder bars, the duplicates-by-size-band breakdown, and a numbered what-to-do-next card wired to the app’s own actions (browse strategies, select duplicates, move). | First-time users and a quick answer to “how bad is it?” |
 
@@ -147,6 +147,31 @@ The popover's one-click recipe chips each apply their preset patch over a **rese
 Click any column header to sort (click again to flip direction). Selection is click-per-row (a plain click never crosses a tick), or strategy-driven; selected rows highlight with the accent color and keepers with the success color. `Ctrl+A` (and **Select duplicates**) tick each group's strategy keeper and cross every other visible member — the button names the active technique and the picker beside it switches the strategy; `Shift+ArrowUp/Down` extends the selection from the anchor row along the on-screen order; `Shift+click` ranges over the same visual order. Right-click any row, group header, card, wins strip or gallery tile for the context actions: select or keep the file, pin it, select the whole group, **open its containing folder**, or copy its path, name, or SHA-256 to the clipboard. Double-click behavior follows the Behavior setting (expand group or toggle selection).
 
 **Clear clears everything.** The **Clear** button on the ribbon (and Edit ▸ Clear selection) clears the crosses AND every tick in one move — the toast's **Undo** restores both, so a stray click never costs an afternoon of hand-marked keepers.
+
+## The out-of-date board — the proceed-or-re-scan modal
+
+A restore, an organization or a disposition moves files on disk, and the scan's rows can silently drift from that new reality: a row may point at a file that already moved away. The board says so — the **"The tree changed after this scan"** banner — and from that moment every file-touching action (move, trash, delete — from the ribbon, a context menu or the overview) opens ONE modal instead of acting straight away:
+
+> **The results are out of date — proceed anyway?**
+> …the selected rows may point at files that already moved away. Acting on them can move, trash or delete the wrong files.
+> **[Re-scan first]** **[Proceed anyway]**
+
+```{mermaid}
+flowchart TB
+  A["A disposition is requested<br/>(move / trash / delete)"] --> B{"Is the board out of date?<br/>(the tree epoch moved since the scan)"}
+  B -- "No — fresh" --> C["The wizard opens directly"]
+  B -- "Yes — stale" --> D["The proceed-or-re-scan modal"]
+  D -- "Re-scan first" --> E["Back to the Scan tab —<br/>a fresh board replaces the rows"]
+  D -- "Proceed anyway" --> F["The wizard opens —<br/>each file is still checked before it acts,<br/>and a moved file fails its check<br/>and lands in the report, not in the wrong folder"]
+```
+
+| Board state | What the disposition gets |
+| --- | --- |
+| Fresh (the tree epoch matches the scan) | The wizard opens directly — no extra clicks. |
+| Out of date (a restore, an organization or a disposition moved files since) | The proceed-or-re-scan modal. Proceeding keeps the per-file guards (existence + size + digest checks); refusing lands on the Scan tab with a hint to re-run. |
+| In-flight scan | The Results tab is locked entirely — see the Scan guide's "What stays locked while a scan runs". |
+
+The same guard covers the Smart Organizer's organize run in mirrored form: **The analysis is out of date — proceed anyway?** with **Re-analyze first** / **Proceed anyway** (every file still verified before it moves).
 
 ## Wasted by folder
 

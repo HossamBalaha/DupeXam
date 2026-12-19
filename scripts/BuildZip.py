@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-'''Package the DupeXam repository into the delivery ZIP (the version and the timestamp stamp come from package.json and the clock — never a frozen constant).'''
-import datetime
+'''Package the DupeXam repository into the delivery ZIP (the version comes from package.json — never a frozen constant, and never a wall-clock stamp in the NAME: two runs of the same tree produce the same archive name, so a release never carries a rebuild-dependent file name).'''
 import json
 import os
 import zipfile
@@ -12,10 +11,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 with open(os.path.join(ROOT, "package.json"), encoding="utf-8") as packageFile:
   VERSION = json.load(packageFile)["version"]
 
-# The timestamp stamp (the clock at run time unless DUPEXAM_ZIP_STAMP overrides it).
-STAMP = os.environ.get("DUPEXAM_ZIP_STAMP", datetime.datetime.now().strftime("%Y-%m-%d_%H%M"))
+# The output (VERSION-stamped only — a timestamped name changed on every rebuild, and a tag release carrying `DupeXam_0.2.0_2026-12-16_0429.zip` pointed at WHICH rebuild, not WHICH code; the tag itself is the timestamp).
 OUTDIR = os.environ.get("DUPEXAM_ZIP_OUT", os.path.join(ROOT, "release"))
-OUT = os.path.join(OUTDIR, f"DupeXam_{VERSION}_{STAMP}.zip")
+OUT = os.path.join(OUTDIR, f"DupeXam_{VERSION}.zip")
 
 # The excluded trees (build outputs, caches, environment state, desktop installers, Pages export, the local Sphinx build output, agent/IDE state).
 EXCLUDE_DIRS = {"node_modules", ".next", "cache", "__pycache__", ".git", "dist", "dist-desktop", "out", "build-out", "release", "_build", ".idea", ".vscode", ".claude", ".cursor"}
@@ -48,15 +46,17 @@ for base, dirs, files in os.walk(ROOT):
     rel = os.path.relpath(full, ROOT)
     if not Include(rel):
       continue
-    entries.append((full, os.path.join(f"DupeXam-{VERSION}", rel.replace(os.sep, "/"))))
+    entries.append((full, f"DupeXam-{VERSION}/" + rel.replace(os.sep, "/")))
 
 count = 0
 with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as zf:
   for full, arcName in entries:
     info = zipfile.ZipInfo(arcName, date_time=(1980, 1, 1, 0, 0, 0))
     info.compress_type = zipfile.ZIP_DEFLATED
-    # The permission carry (the executable bit survives the archive — the deb postinst script build/postinst-deb.sh ships runnable; every other file stays 644).
-    info.external_attr = (0o755 if os.access(full, os.X_OK) else 0o644) << 16
+    # The Unix host stamp (ZipInfo's create_system defaults to 0 (FAT) on Windows and 3 (Unix) elsewhere — the "byte-identical archives" contract broke across build platforms before this pin).
+    info.create_system = 3
+    # The permission carry from the REAL mode bits (os.access(X_OK) is true for any readable file on Windows — a Windows-built archive marked EVERY entry 755; the stat mask reads the actual execute permission).
+    info.external_attr = (0o755 if (os.stat(full).st_mode & 0o111) != 0 else 0o644) << 16
     with open(full, "rb") as source:
       zf.writestr(info, source.read())
     count += 1

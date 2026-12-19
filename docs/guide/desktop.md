@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-The desktop guide for the Electron shell on Windows, macOS and Linux: how electron-main.js boots the standalone server on the first free port from 3458 and wraps the identical /ide/ workbench, the eleven origin-gated IPC bridges (OS trash, reveal, open-file, native picker, verified move, delete, text-file writes, empty-dir cleanup, config get/set, the path probe — the exit prompt rides window.dupexamDesktopClosePrompt through executeJavaScript, not IPC), and how directory-input grants carry real absolute disk paths. It also documents the four-stage build pipeline, the portable-plus-installer artifact table for all three platforms, the four dupexam-desktop.json settings rows, the dupexam:// deep links, the portable build's data/ folder, and the release workflow that attaches a SHA-256 sidecar to every artifact.
+The desktop guide for the Electron shell on Windows, macOS and Linux: how electron-main.js boots the standalone server on the first free port from 3458 and wraps the identical /ide/ workbench, the fourteen origin-gated IPC bridges (OS trash, reveal, open-file, native picker, verified move, delete, text-file writes, empty-dir cleanup, config get/set, the path probe — the exit prompt rides window.dupexamDesktopClosePrompt through executeJavaScript, not IPC), and how directory-input grants carry real absolute disk paths. It also documents the four-stage build pipeline, the portable-plus-installer artifact table for all three platforms, the four dupexam-desktop.json settings rows, the dupexam:// deep links, the portable build's data/ folder, and the release workflow that attaches a SHA-256 sidecar to every artifact.
 ```
 
 {guilabel} The same workbench as a native window on Windows, macOS and Linux — the Electron shell, the OS-trash bridge, and the release artifacts.
@@ -76,7 +76,7 @@ bun run desktop:build    # the full chain: build → dereference → electron-bu
 The release chain runs stage for stage — four commands, each one's output feeding the next, all rerunnable independently:
 
 ```bash
-python scripts/gen-favicons.py && bun run build && bun scripts/dereference-standalone.js && bunx electron-builder --win --publish never
+bun run desktop:build   # = bun run build && bun scripts/dereference-standalone.js && bunx electron-builder --win --publish never
 ```
 
 ```{mermaid}
@@ -84,8 +84,8 @@ flowchart LR
   F["scripts/gen-favicons.py<br/>cairosvg + Pillow"] -- "favicon.ico · icon.ico · splash-logo.png<br/>+ the favicon PNG suite" --> B["bun run build<br/>next build + copy-standalone.mjs"]
   B -- ".next/standalone/" --> D["scripts/dereference-standalone.js<br/>every symlink → its real target"]
   D -- "a self-contained tree" --> E["bunx electron-builder --win"]
-  E -- dist-desktop/ --> P["DupeXam-0.1.0-win-x64-Portable.exe"]
-  E -- dist-desktop/ --> S["DupeXam-0.1.0-win-x64-Setup.exe"]
+  E -- dist-desktop/ --> P["DupeXam-0.2.0-win-x64-Portable.exe"]
+  E -- dist-desktop/ --> S["DupeXam-0.2.0-win-x64-Setup.exe"]
   style E fill:#059669,color:#fff
 ```
 
@@ -98,13 +98,13 @@ flowchart LR
 
 One platform note for local runs: **the NSIS Setup step needs `wine` when it runs on Linux** (electron-builder drives the Windows resource tooling for the assisted installer through it — the plain `spawn wine ENOENT` failure names itself, and a partial `Setup.exe` stub may sit in `dist-desktop/` after it). Install it once (`sudo apt install wine64` on Debian/Ubuntu) or build the Windows target on Windows itself; the CI workflow is unaffected — the matrix builds the win target on the `windows-latest` runner, where NSIS runs natively and no wine exists. The **portable** `.exe` target needs no wine anywhere: it exported and stamped its embedded icons on a bare Linux host in verification.
 
-The icon stage needs the Python side (`cairosvg`, `Pillow` — `pip install cairosvg pillow`); `bun run gen:favicons` is the same script through the package manager. The Windows, macOS and Linux targets all read the **512×512 PNG** (`public/android-chrome-512x512.png`) — the at-least-256-px source the packager embeds into the exe, the installer, the bundle and the AppImage (the packager's own requirement: `win.icon` / `mac.icon` / `linux.icon` point at the one PNG, never at a small ICO). The generated desktop `icon.ico` (16–256 px, self-verified) stays checked in for tooling that prefers a real ICO. The icons are committed, so a plain `bun run desktop:build` never regenerates them — the pipeline runs the generator when the logo changes, and every artifact name below is what lands in `dist-desktop/`:
+The icon stage needs the Python side (`cairosvg`, `Pillow` — `pip install cairosvg pillow`); `bun run gen:favicons` is the same script through the package manager. The Windows target reads the purpose-built desktop **`icon.ico`** (16–256 px, assembled and self-verified by the generator — an actual ICO stamps the executable's resources exactly as produced, with no build-time conversion left to fail); the macOS and Linux targets read the **512×512 PNG** (`public/android-chrome-512x512.png` — the at-least-256-px source the packager embeds into the bundle and the AppImage). The icons are COMMITTED, so a plain `bun run desktop:build` never regenerates them and never needs the Python side — the packaging chain is pure `bun`. Run `bun run icons` only when the logo changes (the favicon suite, both ICO containers and the splash logo regenerate from `public/logo.svg`), and commit the result.
 
 | Platform | Portable | Installer |
 | --- | --- | --- |
-| Windows x64 | `DupeXam-0.1.0-win-x64-Portable.exe` | `DupeXam-0.1.0-win-x64-Setup.exe` (NSIS, assisted) |
-| macOS x64 + arm64 | `DupeXam-0.1.0-mac-<arch>-Portable.zip` | `DupeXam-0.1.0-mac-<arch>-Setup.dmg` |
-| Linux x64 | `DupeXam-0.1.0-linux-x64-Portable.AppImage` | `DupeXam-0.1.0-linux-x64-Setup.deb` |
+| Windows x64 | `DupeXam-0.2.0-win-x64-Portable.exe` | `DupeXam-0.2.0-win-x64-Setup.exe` (NSIS, assisted) |
+| macOS x64 + arm64 | `DupeXam-0.2.0-mac-<arch>-Portable.zip` | `DupeXam-0.2.0-mac-<arch>-Setup.dmg` |
+| Linux x64 | `DupeXam-0.2.0-linux-x64-Portable.AppImage` | `DupeXam-0.2.0-linux-x64-Setup.deb` |
 
 ## The desktop shell settings
 
@@ -113,7 +113,7 @@ Settings ▸ Desktop (the shell rows) configures the shell inside the app: in th
 | Row | What it does | Applies |
 | --- | --- | --- |
 | Desktop server port | The port the shell serves on (default 3458, auto-incremented when busy) — the same pick an env override (`DUPEXAM_PORT`) wins over; the toast says to restart the app | After an app restart |
-| Update channel | Stable tracks the published releases; Beta tracks pre-releases — read by the release tooling | Next launch |
+| Update channel | Stable tracks the published releases; Beta turns on pre-release visibility — both channels read the same `latest.yml` feed (beta is `allowPrerelease`, never a separate feed file), read in-app at boot by the updater | Next launch |
 | GPU fallback | Disables hardware acceleration entirely (software rendering) for machines with broken graphics drivers | Next launch |
 | ANGLE backend | Picks a specific ANGLE backend (GL, D3D11, Vulkan, SwiftShader) instead of the driver's own choice; ignored while software rendering is on | Next launch |
 
@@ -129,7 +129,7 @@ The config file is read at boot in a fixed candidate order — the user-data cop
 | macOS | zip (portable) + dmg | x64 + arm64 |
 | Linux | AppImage + deb | x64 |
 
-The artifacts land in `dist-desktop/`. The build bundles `electron-main.js`, `preload.js`, the `.next/standalone/` tree and the `public/` assets (asar-packed), so the installer carries the whole application — no network fetch at first run. The Windows executable, the installer, the macOS bundle and the Linux AppImage carry the icon embedded from the 512 px PNG (the at-least-256 px source `win.icon` / `mac.icon` / `linux.icon` point at — never a small ICO); the generated desktop `icon.ico` (a six-entry 16–256 px ICO the favicon script writes and self-verifies) stays available for hand-tuned tooling.
+The artifacts land in `dist-desktop/`. The build bundles `electron-main.js`, `preload.js`, the `.next/standalone/` tree and the `public/` assets (asar-packed), so the installer carries the whole application — no network fetch at first run. The Windows executable, the installer, the macOS bundle and the Linux AppImage carry the Windows icon embedded from the purpose-built `icon.ico` (16–256 px) and the macOS/Linux icons from the 512 px PNG.icon` / `mac.icon` / `linux.icon` point at — never a small ICO); the generated desktop `icon.ico` (a six-entry 16–256 px ICO the favicon script writes and self-verifies) stays available for hand-tuned tooling.
 
 ### Why the Setup.exe starts reliably
 
@@ -162,6 +162,8 @@ No in-progress download can show the app icon — the icon is embedded inside th
 ### The `dupexam://` deep-link protocol
 
 The desktop shell owns the `dupexam://` URL scheme. A link carries the command in its host — `dupexam://open` opens the workbench, `dupexam://tour` opens it with the guided tour already running — and every link asks its confirmation before the app opens it, because a custom-protocol link carries no origin and can be clicked anywhere:
+
+Links that arrive before the workbench window exists are **queued, not dropped**: the splash alone never owns a link (it is destroyed the moment the window paints), and two quick clicks both survive — the queue drains in arrival order once the first window is up. The OS protocol registration runs on **packaged builds only** — a development launch never rewrites the machine's `dupexam://` association to the dev binary. The shell also watches the first paint: if the workbench has not painted within 45 seconds (a wedged server), the window shows anyway and the splash closes, so the app is never an unclosable frameless square. The hand-off takes the focus explicitly too: the splash owns the keyboard focus until it dies, so the moment the workbench paints, the shell calls `focus()` on it — the boot ends with the IDE itself focused and ready for input, not with the OS holding the focus on a window that is about to close. The taskbar progress follows the same honesty: the live scan ratio paints the Windows taskbar (and the macOS dock), a finished scan flashes the full bar for a moment, and every terminal state — done, cancelled, error — clears it, never lodging at the last stage's ratio.
 
 ```{mermaid}
 flowchart TD
@@ -219,7 +221,7 @@ flowchart TD
 The desktop matrix never races the release draft: `release.yml` fires on the tag push, runs its verify and build jobs, creates the DRAFT release, and only then **dispatches** `release-desktop.yml` on the same tag ref. The desktop workflow itself has no tag trigger at all — it starts either from that dispatch or from a manual run in the Actions tab (on a branch ref the run only uploads workflow artifacts; the attach steps are tag-conditional). The matrix installs with bun 1.3.14 on an `--frozen-lockfile`, builds the standalone server, packages with `electron-builder --publish never` on the ubuntu, windows and macos runners, attaches the binaries, the `latest*.yml` update feed and the `.blockmap` delta files, writes a `checksums-<platform>.txt` with the SHA-256 of every artifact (`*.exe`, `*.AppImage`, `*.deb`, `*.dmg`, `*.zip`), and after every platform attached, a final `publish-release` job flips the draft to published. Verify a downloaded installer by checking its checksum file against the artifact in the same release:
 
 ```bash
-sha256sum -c DupeXam-0.1.0.dmg.sha256
+sha256sum -c checksums-macos.txt
 ```
 
 The download hub at https://hossambalaha.github.io/DupeXam/download/ lists the current artifacts per platform with the checksums and the verification commands.

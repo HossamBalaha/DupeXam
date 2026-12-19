@@ -1,8 +1,8 @@
 {
-  "name": "DupeXam — Duplicate File Workbench",
+  "name": "DupeXam \u2014 Duplicate File Workbench",
   "short_name": "DupeXam",
   "id": "./",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local-first duplicate file checker with multi-stage checksum verification, matching scores, selection strategies, recovery files, and audit logging.",
   "start_url": "./",
   "display": "standalone",
@@ -16,7 +16,7 @@
       "purpose": "any"
     },
     {
-      "src": "android-chrome-192x192.png",
+      "src": "maskable-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
@@ -28,7 +28,7 @@
       "purpose": "any"
     },
     {
-      "src": "android-chrome-512x512.png",
+      "src": "maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

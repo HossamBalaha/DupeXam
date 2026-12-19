@@ -98,6 +98,27 @@ export interface Settings {
     voiceKind: "browser" | "female" | "male";
     voiceSpeed: "slow" | "normal" | "fast";
   };
+  /** The Smart Organizer knobs (the Settings ▸ Organization tab — the technique thresholds, the sample budgets and the destination contract). */
+  organization: {
+    /** The Jaccard floor for the textual + MinHash techniques (0.1-0.95). */
+    jaccardFloor: number;
+    /** The SimHash Hamming ceiling (0-24 bits). */
+    simhashBits: number;
+    /** The color-histogram Bhattacharyya ceiling (0.05-0.9). */
+    histogramDistance: number;
+    /** The Markov Hellinger ceiling (0.05-0.9). */
+    markovDistance: number;
+    /** The head byte-sample budget the fingerprint lanes read (2-64 KB). */
+    byteSampleKb: number;
+    /** The text-sample budget in characters (256-16,384). */
+    textSampleChars: number;
+    /** The destination folder inside the granted root the organized trees land in. */
+    destinationFolder: string;
+    /** The name-conflict policy for the organized moves. */
+    conflictPolicy: "suffix" | "skip" | "overwrite";
+    /** The dry-run default for the organizer dialog's toggle. */
+    dryRunDefault: boolean;
+  };
   /** The log view knobs. */
   logs: {
     level: "debug" | "info" | "warn" | "error";
@@ -140,6 +161,7 @@ export function DefaultSettings(): Settings {
     performance: { workerCount: "auto", batchSize: 2000, largeFileNativeLimit: 32 * 1024 * 1024, hashChunk: 8 * 1024 * 1024, quickHashAlgo: "sha256", fastIntermediate: false, digestCache: true, gpuHashing: "auto", overlapEnumeration: true },
     scan: { minSize: "0 B", skipHidden: true, skipZero: false, similar: false, scoreMin: 70, timeHorizonDays: 180, verifyBytes: true, defaultExclude: "{node_modules,.git,.dupexam-trash}", defaultIncludes: "", zipDeflate: false, dryRunDefault: false },
     notifications: { toasts: true, sound: false, soundTheme: "classic", voice: false, voiceKind: "browser", voiceSpeed: "normal" },
+    organization: { jaccardFloor: 0.6, simhashBits: 5, histogramDistance: 0.3, markovDistance: 0.3, byteSampleKb: 8, textSampleChars: 4096, destinationFolder: "_Organized", conflictPolicy: "suffix", dryRunDefault: false },
     logs: { level: "debug", maxEntries: 5000, autoscroll: true },
   };
 }
@@ -167,20 +189,43 @@ export function LoadSettings(): Settings {
   }
 }
 
-/** Deep-merge stored settings over the defaults. */
+/** Deep-merge stored settings over the defaults, CLAMPING every imported value against the same bounds the UI's writers enforce (a hand-edited file with textScale 999 once rendered the whole app at ~10× — including the settings dialog that had to undo it). */
 function MergeSettings(defaults: Settings, stored: Partial<Settings>): Settings {
   // The merged output.
   const merged: Settings = { ...defaults };
   (Object.keys(defaults) as (keyof Settings)[]).forEach((key) => {
-    // The nested object merge.
+    // The nested object merge (per-key: a same-typed value passes, a wrong-typed value falls back to the default, numbers clamp into the writers' bands).
     if (typeof defaults[key] === "object" && defaults[key] !== null && typeof stored[key] === "object" && stored[key] !== null) {
-      (merged[key] as Record<string, unknown>) = { ...(defaults[key] as Record<string, unknown>), ...(stored[key] as Record<string, unknown>) } as never;
-    } else if (stored[key] !== undefined) {
+      const nestedDefault = defaults[key] as Record<string, unknown>;
+      const nestedStored = stored[key] as Record<string, unknown>;
+      const nestedOut: Record<string, unknown> = { ...nestedDefault };
+      Object.keys(nestedDefault).forEach((nestedKey) => {
+        const def = nestedDefault[nestedKey];
+        const val = nestedStored[nestedKey];
+        if (val === undefined) {
+          return;
+        }
+        if (typeof def === "number" && typeof val === "number" && Number.isFinite(val)) {
+          // The numeric clamp into the writer bands (a number outside a band is pinned into it — the ceiling AND the floor, so an imported textScale of 0 or 999 both land inside 90-130).
+          nestedOut[nestedKey] = Math.max(NUMERIC_SETTING_FLOORS[nestedKey] ?? 0, Math.min(val, NUMERIC_SETTING_CEILINGS[nestedKey] ?? Number.MAX_SAFE_INTEGER));
+        } else if (typeof def === typeof val) {
+          nestedOut[nestedKey] = val;
+        }
+        // A wrong-typed value keeps the default (never NaN into a CSS variable).
+      });
+      (merged[key] as Record<string, unknown>) = nestedOut as never;
+    } else if (stored[key] !== undefined && typeof defaults[key] === typeof stored[key]) {
       (merged[key] as unknown) = stored[key];
     }
   });
   return merged;
 }
+
+/** The numeric settings' writer bands (the same bounds the settings dialog's NumberFields clamp on commit — the import path now enforces them too). The dead keys are gone (toastDurationMs is a string union, workerCount a string; no laneRampSeconds field exists) and every ceiling matches the dialog's own field band exactly. */
+const NUMERIC_SETTING_CEILINGS: Record<string, number> = { textScale: 130, clipboardCapacity: 100, maxEntries: 20000, batchSize: 10000, largeFileNativeLimit: 1024 * 1024 * 1024, hashChunk: 64 * 1024 * 1024, scoreMin: 100, timeHorizonDays: 3650, jaccardFloor: 0.95, simhashBits: 24, histogramDistance: 0.9, markovDistance: 0.9, byteSampleKb: 64, textSampleChars: 16384 };
+
+/** The numeric settings' writer-band FLOORS — the import clamp's other half. The old clamp floored every number at 0, so an imported `textScale: 0` rendered the whole app at 0 px (calc(16px * 0)) — the exact bug class the clamp's own comment claimed to have fixed, arriving from below instead of above. */
+const NUMERIC_SETTING_FLOORS: Record<string, number> = { textScale: 90, clipboardCapacity: 5, maxEntries: 500, batchSize: 100, scoreMin: 0, timeHorizonDays: 1, jaccardFloor: 0.1, simhashBits: 0, histogramDistance: 0.05, markovDistance: 0.05, byteSampleKb: 2, textSampleChars: 256 };
 
 /** Persist settings to localStorage. */
 export function SaveSettings(settings: Settings): boolean {

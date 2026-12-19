@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-The annotated repository tree of the application: every directory and file with a one-to-three-line note — the src/app pages (landing, download hub, IDE shell), the components (the dupexam workbench chrome, the site shell, the nine shadcn-style UI primitives), the 24 engine modules under src/lib/dupexam/, the 20 test suites, the launch and release scripts, the public assets, and the .github workflows. The closing Conventions section states the code rules: strict TypeScript, the useIde context over prop drilling, theme values reaching the DOM as CSS variables through ThemeToCssVars, and every menubar, sidebar and dialog string flowing through the central string table. Use it to find where a responsibility lives before reading the code.
+The annotated repository tree of the application: every directory and file with a one-to-three-line note — the src/app pages (landing, download hub, IDE shell), the components (the dupexam workbench chrome, the site shell, the nine shadcn-style UI primitives), the 30 engine modules under src/lib/dupexam/, the 32 test suites, the launch and release scripts, the public assets, and the .github workflows. The closing Conventions section states the code rules: strict TypeScript, the useIde context over prop drilling, theme values reaching the DOM as CSS variables through ThemeToCssVars, and every menubar, sidebar and dialog string flowing through the central string table. Use it to find where a responsibility lives before reading the code.
 ```
 
 {guilabel} The annotated repository tree of the application.
@@ -42,7 +42,7 @@ DupeXam/
 │   │   │   ├── ide-mutations.ts The pure state transforms.
 │   │   │   ├── ide-actions.ts   The actions map (selection, roots, exports, toasts).
 │   │   │   ├── ide-state.tsx   The compact provider (IdeProvider/useIde).
-│   │   │   ├── menu-bar.tsx     The Radix Menubar with the seven menus, the right
+│   │   │   ├── menu-bar.tsx     The Radix Menubar with the eight menus, the right
 │   │   │   │                    quick-actions strip and the theme dropdown.
 │   │   │   ├── app-wizard.tsx   The first-run five-step app wizard.
 │   │   │   ├── guided-tour.tsx  The eight-step spotlight guided tour.
@@ -56,7 +56,8 @@ DupeXam/
 │   │   │   │                    the score floor, the why-matched tooltip, exports.
 │   │   │   ├── panels.tsx       The resizable bottom panel (Log) and the log modal body.
 │   │   │   ├── command-palette.tsx The Ctrl+K fuzzy command list with its groups.
-│   │   │   ├── settings-dialog.tsx The vertical-rail settings modal (9 tabs, including the Desktop shell tab).
+│   │   │   ├── math-text.tsx — the inline $LaTeX$ renderer (KaTeX, client-side, no network) the organizer's technique panels share.
+│   ├── settings-dialog.tsx The vertical-rail settings modal (10 tabs, including the Desktop shell tab).
 │   │   │   └── dialogs.tsx      The aux dialogs (strategies with the keeper pins,
 │   │   │                        recovery with the verify-only report and the restore
 │   │   │                        report, the treemap, operations) and the disposition
@@ -69,7 +70,7 @@ DupeXam/
 │   │   └── ui/                  shadcn-style primitives: button, context-menu, dialog,
 │   │                             dropdown-menu, input, menubar, select, switch, tabs.
 │   ├── fonts/                   Self-hosted JetBrains Mono (variable + italic, woff2).
-│   └── lib/dupexam/             The engine (24 TypeScript modules):
+│   └── lib/dupexam/             The engine (29 TypeScript modules):
 │       ├── config.ts            Identity block, storage keys, pipeline constants.
 │       ├── types.ts             The shared type definitions.
 │       ├── utils.ts             Formatting, glob, similarity, the perceptual dHash.
@@ -99,7 +100,8 @@ DupeXam/
 │       │                        mtime + disk-path validation, the memo seed, the
 │       │                        batched capture with the bounded eviction.
 │       ├── selector.ts          The 21-strategy registry and selection set operations.
-│       ├── executor.ts          Move/trash/delete (dry run, source verification,
+│       ├── executor.ts Move/trash/delete (dry run, source re-verification — a changed file moves its current bytes with a fresh SHA-256), the OS-trash bridge probe, the copy-export ZIP path; re-exports RecoveryEngine and ValidateRecoveryRoots from recovery.ts.
+├── recovery.ts The RecoveryEngine + ValidateRecoveryRoots — loading and validating `.recovery` manifests, the browser and native restore paths, the durable Restored: 1 stamping to IndexedDB AND the on-disk file.
 │       │                        progress), the OS-trash bridge probe, RecoveryEngine
 │       │                        (VerifyOnly, the restore report, mtime verification),
 │       │                        the copy-export ZIP path.
@@ -179,6 +181,26 @@ DupeXam/
                                 LICENSE, CITATION.cff, CONTRIBUTING, CODE_OF_CONDUCT,
                                 SECURITY, DISCLAIMER, IP_NOTICE, ATTRIBUTION.
 ```
+
+## The quick-lookup table
+
+The tree above annotated every file; this table answers the reverse question — where a responsibility lives:
+
+| You are looking for… | It lives in… | Notes |
+| --- | --- | --- |
+| The scan stages (quick hash → full hash → grouping) | `src/lib/dupexam/pipeline.ts` | Stage 1–5; the lane pool and the GPU routing live in the same file |
+| The file enumeration + grant reading | `src/lib/dupexam/scanner.ts` | Walks the granted roots; feeds the pipeline |
+| The duplicate-group model | `src/lib/dupexam/results.ts` | Group building, wasted-space math, the virtualizer's height formulas |
+| The 21 keep strategies | `src/lib/dupexam/selector.ts` | Pure functions; the Selection menu renders them by category |
+| The Smart Organizer engine | `src/lib/dupexam/organizer.ts` | The 14 techniques, the plan builder, the execute/undo pair |
+| Content sampling (SimHash/MinHash/entropy) | `src/lib/dupexam/content-cluster.ts` + `organizer.worker.ts` | The worker runs the byte reading off-thread |
+| The recovery manifests | `src/lib/dupexam/executor.ts` + `recovery.ts` | Execute writes them; recovery validates and replays them |
+| The operations audit trail | `src/lib/dupexam/storage.ts` (IndexedDB) + `operations.ts` | Every wizard landing is recorded |
+| The UI store | `ide-state.tsx` / `ide-actions.ts` / `ide-scan.ts` / `ide-mutations.ts` | The split slices; all under `src/components/dupexam/` |
+| The results surfaces | `src/components/dupexam/results-view.tsx` | Table, cards, gallery + the group-detail preview |
+| The organizer surfaces | `src/components/dupexam/organizer-dialog.tsx` | The two tabs, the cluster preview, the drawer, the tile menu |
+| The desktop shell | `electron-main.js` + `preload.js` | Single instance, tray, updater, IPC bridge |
+| The tests | `tests/*.test.ts` (32 suites) | Vitest; run with `bun run test` |
 
 ## Conventions
 

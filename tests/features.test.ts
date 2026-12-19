@@ -7,6 +7,7 @@ import { Scanner } from "@/lib/dupexam/scanner";
 import { PerceptualSimilarity } from "@/lib/dupexam/utils";
 import type { FileRecord, ScanCriteria } from "@/lib/dupexam/types";
 import { IsFilterOnlyDiff } from "@/components/dupexam/ide-scan";
+import { ToCsv } from "@/lib/dupexam/results";
 
 /** The record fixture. */
 function Record(path: string, size: number, mtime = 0): FileRecord {
@@ -171,5 +172,21 @@ describe("the filter-only re-run gate", () => {
     expect(IsFilterOnlyDiff(previous, Criteria({ Similar: true }))).toBe(false);
     expect(IsFilterOnlyDiff(previous, Criteria({ ScoreMin: 90 }))).toBe(false);
     expect(IsFilterOnlyDiff(null, Criteria())).toBe(false);
+  });
+});
+
+describe("the CSV export's formula-injection guard", () => {
+  it("neutralizes a cell whose text starts with a formula character and keeps plain cells untouched", () => {
+    const files = [Record("Root/=cmd|'x'.png", 10)];
+    const csv = ToCsv(files, [0]);
+    // The formula-leading cell gains the apostrophe neutralizer inside the quotes (a spreadsheet renders it as text, never evaluates it).
+    expect(csv).toContain(`"'=cmd`);
+    // A plain path stays byte-identical between the doubled quotes.
+    const plain = [Record("Root/photo.png", 10)];
+    expect(ToCsv(plain, [0])).toContain(`"Root/photo.png"`);
+  });
+  it("doubles embedded quotes in every cell (the RFC 4180 escape)", () => {
+    const files = [Record('Root/say "hi".png', 10)];
+    expect(ToCsv(files, [0])).toContain(`"Root/say ""hi"".png"`);
   });
 });

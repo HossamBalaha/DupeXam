@@ -45,5 +45,7 @@ contextBridge.exposeInMainWorld("dupexamDesktop", {
   /* Probe one absolute path ({Ok, Exists, IsDir}) — the remembered-folders check when a recovery file loads. */
   pathExists: (path) => ipcRenderer.invoke("dupexam:path-exists", path),
   fileSize: (path) => ipcRenderer.invoke("dupexam:file-size", path),
+  /* Read one file's timestamps ({Ok, BirthMs, MtimeMs}) — the Smart Organizer's By-Creation-Date technique reads the true filesystem birth time (BirthMs is 0 when the platform keeps none — the honest "unknown"). */
+  fileTimes: (path) => ipcRenderer.invoke("dupexam:file-times", path),
   setProgress: (ratio) => ipcRenderer.invoke("dupexam:set-progress", ratio),
 });

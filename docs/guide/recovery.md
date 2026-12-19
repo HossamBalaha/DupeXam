@@ -7,6 +7,8 @@ How to undo a move: load the OP-….recovery manifest in the Recovery dialog (To
 
 {guilabel} How to undo a move: load the .recovery file, read the verify-only report, map the folders, and restore byte for byte.
 
+A restore over a **crashed move's manifest** (the pre-move crash marker, where every entry still reads `Failed` with no new path) probes the destination for the already-moved files first: the planned location (the preserve-mode folder, then the flattened root) under the original name and the first suffix variants, adopted **only** on a size match plus — whenever the manifest carries it — a matching SHA-256. An unverified hit is reported as failed, never moved; a verified hit restores like any OK entry. The cross-root fallback adoption carries the same verification (the size and, when known, the digest must match — a same-named file in another root is never blindly adopted), and the browser store also receives the **final** manifest after every move (not just the pre-move crash marker), so the two copies survive different failure modes.
+
 ## The move-and-restore cycle
 
 ```{mermaid}
@@ -38,9 +40,9 @@ sequenceDiagram
 
 ## Loading a recovery file
 
-Open the **Recovery** dialog (Tools ▸ Recovery…) and click **Load recovery file…** (the picker accepts `.recovery` and `.json` manifests). The loader validates that the file was produced by DupeXam, that its format version is supported, and that the manifest checksum matches the four blocks it covers — the entries, the summary, the destination name, and the source-root names. A tampered or corrupted file is rejected with the reason. Checksum validation and the restore logic live in `src/lib/dupexam/executor.ts` (the RecoveryEngine).
+Open the **Recovery** dialog (Tools ▸ Recovery…) and click **Load recovery file…** (the picker accepts `.recovery` and `.json` manifests). The loader validates that the file was produced by DupeXam, that its format version is supported, and that the manifest checksum matches the four blocks it covers — the entries, the summary, the destination name, and the source-root names. A tampered or corrupted file is rejected with the reason. Checksum validation and the restore logic live in `src/lib/dupexam/recovery.ts` (the RecoveryEngine, re-exported from `executor.ts` so every import keeps working).
 
-The moment a manifest loads, the dialog surfaces its **identity stamps**: the recorded `Application` and `ApplicationVersion` (DupeXam 0.1.0), the `FormatVersion` (v1), the creation timestamp, and the destination name — the exact `{ "FormatVersion": 1, "Application": "DupeXam", "ApplicationVersion": "0.1.0" }` header the file carries, rendered before any restore decision, so a recovery file from another tool or a future format version is visible at a glance.
+The moment a manifest loads, the dialog surfaces its **identity stamps**: the recorded `Application` and `ApplicationVersion` (DupeXam 0.2.0), the `FormatVersion` (v1), the creation timestamp, and the destination name — the exact `{ "FormatVersion": 1, "Application": "DupeXam", "ApplicationVersion": "0.2.0" }` header the file carries, rendered before any restore decision, so a recovery file from another tool or a future format version is visible at a glance.
 
 The Operations dialog (Tools ▸ Operation history…) carries a shortcut on every move row: the **.recovery** chip jumps you straight into the Recovery dialog with the operation id pre-named — the toast names the `OP-….recovery` file and the destination folder it lives in, so the round-trip from audit history to restore is one click and one file picker.
 
@@ -52,6 +54,8 @@ The Operations dialog (Tools ▸ Operation history…) carries a shortcut on eve
 | `Application` / `ApplicationVersion` | The producing app's name and version (shown in the dialog's identity line at load). |
 | `OperationId` | The `OP-…` id shared by the manifest, the operation logs, and the operations history. |
 | `CreatedAt` | The operation's creation timestamp. |
+| `Restored` | **The restore flag — `0` when the manifest is written (the operation's files are still moved/organized and restorable), flipped to `1` exactly once when a restore settles every entry.** A loaded manifest carrying `1` is finished: the app refuses the restore and names when it settled (the multi-recovery guard — a second replay would only hunt for files that are already back). The flag rides outside the four checksummed blocks, so a stamped manifest still verifies under its original `ManifestSha256`. |
+| `RestoredAt` | Optional — the timestamp of the restore that flipped the flag (the lock notices name it; the flag alone is the primary signal). |
 | `Mode` | The disposition mode — `MoveToFolder`. |
 | `Destination` | `{ Name, StructureMode }` — the destination folder's granted name and whether the structure was preserved or flattened. |
 | `DestinationOsPath` | Optional — the destination folder's **absolute disk path** as the desktop build recorded it at move time (the restore's remembered folder; a re-grant becomes unnecessary while the folder still exists). |
@@ -60,6 +64,30 @@ The Operations dialog (Tools ▸ Operation history…) carries a shortcut on eve
 | `Summary` | `{ TotalFiles, TotalBytes, Succeeded, Failed }` — the operation's headline counts. |
 | `ManifestSha256` | The four-block checksum over the entries, the summary, the destination name, and the source-root names — the integrity guard the loader and the restore both verify. |
 | `Entries` | One record per file: `OriginalPath`, `OriginalRootName`, `OriginalRelPath`, `NewRelPath`, `Size`, `Sha256`, `Mtime`, `Status` (`OK` / `Failed` / `Skipped`), `Error`, and `NewPath`. |
+
+## The restore flag — one recovery per manifest
+
+Every `.recovery` file carries an explicit **`Restored` flag**. It is written as `0` the moment
+the manifest lands (before the first byte moves), and it flips to `1` exactly once — when a
+restore settles every entry OK. The flag is the app's multi-recovery guard:
+
+```{mermaid}
+stateDiagram-v2
+  M[Manifest written<br/>Restored: 0] --> R[Restorable<br/>the restore buttons unlock]
+  R --> S[Restore runs<br/>per-entry checksums]
+  S --> F[Failed entries remain] --> R
+  S --> D[Every entry settles OK<br/>Restored: 1 + RestoredAt stamped<br/>on disk and in the browser store]
+  D --> X[Locked forever<br/>loading names the settle date<br/>the buttons refuse]
+```
+
+| Flag | Meaning | What the app does |
+| --- | --- | --- |
+| `0` | The operation's files are still moved/organized on disk. | The restore buttons unlock; the restore may run. |
+| `1` | A restore already settled every entry — the files are back. | Loading the file locks EVERY restore affordance — the restore buttons, "Use the remembered folders…" and "+ Grant a folder" — and shows a calm amber notice in plain language: *this recovery file was already used — its files were put back (with the date); there is nothing left to recover here, so the restore buttons stay locked*. Both restore actions refuse with "Already used"; the one-click organizer undo skips it. |
+
+A **partially failed** restore keeps the flag at `0` (the retry path stays open — only a clean
+board flips it). The flag rides outside the checksummed blocks, so hand-inspecting a stamped
+manifest still verifies against `ManifestSha256`.
 
 ## The verify-only report
 
@@ -76,7 +104,7 @@ The wizard's flow is now **remembered-folders-first** — you do not repeat what
 | Browser (Chromium) — the handles the move remembered in IndexedDB | The destination + root handles keyed by the operation id. | One click: **Use the remembered folders…** — each handle re-asks permission once (the browser's own prompt modal), never a fresh folder pick. |
 | Browser (Firefox/Safari, or an old manifest) | The classic grant flow. | Grant the destination and one handle per original root — the missing-names warning lists exactly what is missing before anything runs. |
 
-Because the manifest records every file's original root-relative path, restore returns each file to its exact original location, with conflict handling (suffix or skip) for the rare case that the original location is occupied again. The moved file is checksum-reverified on the way back. The restore is idempotent — and once a restore settles with **every entry OK, the manifest locks**: the restore buttons disable with an "Already restored" label and a notice card, both restore actions refuse with their own toast, and only loading a different recovery file clears the lock (a partial failure keeps the buttons, because those entries legitimately retry). No path re-risks a finished restore.
+Because the manifest records every file's original root-relative path, restore returns each file to its exact original location, with conflict handling (suffix or skip) for the rare case that the original location is occupied again. The moved file is checksum-reverified on the way back. The restore is idempotent — and once a restore settles with **every entry OK, the manifest locks**: the restore buttons AND the "+ Grant a folder" button disable, the red (danger-styled, `role="alert"`) notice card names the settle date — a hard stop, not a success state — and both restore actions refuse with their own toast, and only loading a different recovery file clears the lock (a partial failure keeps the buttons, because those entries legitimately retry). No path re-risks a finished restore.
 
 ```{mermaid}
 flowchart TD

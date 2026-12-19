@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-Every setting, its shape, and its default: 55 keys across the eight localStorage tabs (Appearance 5, Accessibility 11, Interface 6, Behavior 3, Performance 9, Scan 11, Notifications 6, Logs 3) plus the four desktop-shell rows that persist to dupexam-desktop.json instead. The dialog is a fixed-height vertical rail whose nine tabs pin to the top, with a flat search matching labels, hints, keywords and tab names; the very first run opens on Appearance and later opens restore the last-used tab. Storage is schema v5 under dupexam.settings.v1, deep-merged over defaults with version-checked import, and the themeId + themeMode pair is coherent by construction.
+Every setting, its shape, and its default: 63 keys across the ten localStorage tabs (Appearance 5, Accessibility 11, Interface 6, Behavior 3, Performance 9, Scan 11, Organization 9, Notifications 6, Logs 3) plus the four desktop-shell rows that persist to dupexam-desktop.json instead. The dialog is a fixed-height vertical rail whose ten tabs pin to the top, with a flat search matching labels, hints, keywords and tab names; the very first run opens on Appearance and later opens restore the last-used tab. Storage is schema v5 under dupexam.settings.v1, deep-merged over defaults with version-checked import, and the themeId + themeMode pair is coherent by construction.
 ```
 
 {guilabel} Every setting, its shape, and its default — persisted instantly in `localStorage` under the key `dupexam.settings.v1` (schema v5, deep-merged over defaults; an older file imports with a version warning and the missing sections fill from defaults).
@@ -31,7 +31,7 @@ flowchart TD
     A --> S
     L --> S
     S[The flat search strip<br/>matches label + hint + keywords + tab name] -- a result clicked --> J[The jump: switch the tab,<br/>scroll the row in, ring it for 2 s]
-    S -- no query --> R[The vertical rail: 9 tab rows,<br/>active tab = the accent left border]
+    S -- no query --> R[The vertical rail: 10 tab rows,<br/>active tab = the accent left border]
     R --> C[The content column — the ONLY<br/>scrollable region, with jump chips per section]
     C --> FT[The footer: Export / Import / Reset left,<br/>Save (Ctrl+Enter) right — every change persists instantly]
     style A fill:#059669,color:#fff
@@ -114,6 +114,24 @@ The theme pair (`themeId` + `themeMode`) is **coherent by construction**: pickin
 | `scan.zipDeflate` | boolean — DEFLATE the copy-export ZIP through the browser's CompressionStream when available; store-only otherwise | `false` |
 | `scan.dryRunDefault` | boolean — the disposition wizards open with the dry-run toggle pre-checked | `false` |
 
+## Organization (the Smart Organizer tab)
+
+The seventh tab — the Smart Organizer's knobs. Every threshold the organizer's dialog exposes also lives here as the persistent default (the dialog's slider overrides per run).
+
+| Key | Shape | Default |
+| --- | --- | --- |
+| `organization.jaccardFloor` | The similarity floor for Textual Fingerprinting and MinHash-LSH Text Signatures (0.10–0.95) | `0.6` |
+| `organization.simhashBits` | The Hamming bit ceiling for SimHash Structural Similarity (0–24) | `5` |
+| `organization.histogramDistance` | The Bhattacharyya distance ceiling for Image Color Histograms (0.05–0.90) | `0.3` |
+| `organization.markovDistance` | The Hellinger distance ceiling for Markov Spectral Profiles (0.05–0.90) | `0.3` |
+| `organization.byteSampleKb` | The head bytes the fingerprint lanes read per file (2–64 KB — one sample feeds the entropy, SimHash, Markov, magic-byte and metadata analyses) | `8` |
+| `organization.textSampleChars` | The sampled characters the text techniques tokenize (256–16,384) | `4096` |
+| `organization.destinationFolder` | The folder inside the granted root the organized trees land in | `_Organized` |
+| `organization.conflictPolicy` | suffix / skip / overwrite — what an organized move does on a same-name collision | `suffix` |
+| `organization.dryRunDefault` | boolean — the organizer dialog opens with the dry-run toggle pre-checked | `false` |
+
+The full technique-by-technique math (what each threshold means and how it gates the cluster) lives in [the Smart Organizer guide](guide/organizer.md).
+
 ## Notifications
 
 | Key | Shape | Default |
@@ -143,7 +161,7 @@ The Desktop tab is the exception to the localStorage rule: its rows configure th
 | Row | Shape | Default | Applies |
 | --- | --- | --- | --- |
 | Desktop server port | 1024–65535 (default 3458, auto-incremented when busy; the `DUPEXAM_PORT` env override wins over the file; the saved pick's toast says to restart the app) | `3458` | After an app restart |
-| Update channel | stable / beta — where the desktop release feed looks; Beta tracks pre-releases | `stable` | Next launch |
+| Update channel | stable / beta — read in-app at boot; both channels read the same `latest.yml` feed, beta turns on `allowPrerelease` (pre-release visibility) | `stable` | Next launch |
 | GPU fallback | boolean — disables hardware acceleration entirely (software rendering, the most compatible fallback for broken drivers) | `off` | Next launch |
 | ANGLE backend | default / GL / D3D11 / Vulkan / SwiftShader (`use-angle`); ignored while software rendering is on | `default` | Next launch |
 

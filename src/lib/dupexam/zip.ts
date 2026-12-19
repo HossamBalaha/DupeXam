@@ -1,5 +1,6 @@
 /** The client ZIP writer — a store-only or DEFLATE ZIP stream builder used by the copy-export degradation and export bundling, so multi-file downloads land as ONE archive instead of a browser-throttled anchor.click() burst. CRC-32 + local/central headers per entry; the DEFLATE path rides the browser's CompressionStream (no external dependency; a store-only fallback when the API is missing). */
 import { Crc32 } from "./crypto";
+import { Logger } from "./logger";
 
 /** The numeric CRC-32 for the ZIP headers (the crypto module returns hex; parse it once). */
 function Crc32Num(bytes: Uint8Array): number {
@@ -209,7 +210,7 @@ export async function DownloadZipAsync(filename: string, entries: ZipEntry[], si
   anchor.remove();
   // The deferred revoke (a synchronous revoke can beat Firefox's download start and produce a 0-byte file).
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-  // The sidecar .sha256 download (the standard checksum-file format). A second programmatic download after awaits rides on EXPIRED user activation — Chrome and Firefox block it unless the user pre-granted automatic downloads, so the refusal is CAUGHT and REPORTED (the checksum itself returns with the outcome: the caller's toast names it, and the verification command still works without the sidecar file).
+  // The sidecar .sha256 download (the standard checksum-file format). A second programmatic download after awaits rides on EXPIRED user activation — Chrome and Firefox's "automatic downloads" gate blocks it SILENTLY (a click() refusal does not throw), so the skipped flag can only catch the throwing minority. The honest contract: the sidecar is ALWAYS reported as "possibly blocked — verify the file landed" through the Logger line, and the caller's toast names the checksum inline so the sidecar is a convenience, never the only copy of the hash.
   let sidecarSkipped = false;
   if (sidecarSha256) {
     const sidecarText = `${sha}  ${name}\n`;
@@ -220,8 +221,10 @@ export async function DownloadZipAsync(filename: string, entries: ZipEntry[], si
     document.body.appendChild(sidecarAnchor);
     try {
       sidecarAnchor.click();
+      Logger.Info("The checksum sidecar download was requested", `${name}.sha256 — if your browser's automatic-downloads gate blocked it, the archive's toast still carries the SHA-256; save it manually if you need the sidecar file`);
     } catch {
       sidecarSkipped = true;
+      Logger.Warn("The checksum sidecar download was refused", `${name}.sha256 — the SHA-256 is ${sha}`);
     }
     sidecarAnchor.remove();
     setTimeout(() => URL.revokeObjectURL(sidecarUrl), 5000);

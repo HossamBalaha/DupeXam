@@ -23,6 +23,31 @@ flowchart TB
 
 Every extension lands at a known depth: a new surface reads the store, a new action joins the actions map, a new engine pass joins the lib layer, and only byte-level primitives belong in the worker.
 
+## Where each extension lands
+
+| Extension | Files touched | What updates automatically | What to test |
+| --- | --- | --- | --- |
+| Keeper strategy | `src/lib/dupexam/selector.ts` (`STRATEGIES` + `PickKeeper`) | Selection menu, Strategies modal, command palette, settings default picker | `tests/keepers.test.ts`, `tests/pickers.test.ts` |
+| Export format | `src/lib/dupexam/results.ts` (`ExportFormat` + `payloads`) | Results export picker, metadata header | `tests/utils.test.ts` (serialization parity) |
+| Theme | `src/lib/dupexam/themes.ts` + the matching block in `src/app/globals.css` | Theme picker, boot script fallback pair | `tests/features.test.ts` (theme registry) |
+| Settings key | `src/lib/dupexam/settings.ts` + a row in `settings-dialog.tsx` | Persistence, deep merge, import/export | `tests/selection-settings.test.ts` |
+| Organizer technique | `src/lib/dupexam/organizer.ts` (`TECHNIQUES` registry) | Technique picker, detail panel, presets | `tests/organizer.test.ts` (registry routing) |
+| Worker job mode | `HashJob` union + `worker-core.ts` + the pipeline call | Crash drains, liveness watchdog, lane sizing | `tests/hash-pool.test.ts` |
+| Workspace view | The tab set in `src/app/ide/page.tsx` + the view body | `Ctrl+N` hotkeys, tab close/restore | `tests/ui-guards.test.ts` |
+
+The organizer's technique registry is the same shape as the strategy registry: a `TechniqueById()` lookup, a family grouping, and the descriptor fields (`How`, `Detects`, `Output`, `Threshold`, `Min`/`Max`/`Step`) that the detail panel renders — one registry row lights up the picker, the detail panel, and the preview tab's header at once.
+
+```{mermaid}
+flowchart LR
+    R["The registry row<br/>(selector / results / themes / organizer)"] --> P[The pickers and menus<br/>read the registry]
+    R --> D[The detail panels<br/>render the descriptor]
+    R --> T["The test suite<br/>covers the contract"]
+    P --> S[One addition appears everywhere]
+    D --> S
+    style R fill:#0f7b6c,color:#fff
+    style S fill:#059669,color:#fff
+```
+
 ## Adding a keeper strategy
 
 Append the entry to `STRATEGIES` in `src/lib/dupexam/selector.ts` (id, label, description, category) and, when the pick rule is not "first member", extend `Selector.PickKeeper` with the comparison. The Selection menu, the Strategies modal, the command palette, and the settings default-strategy picker all read the registry, so one addition appears everywhere.

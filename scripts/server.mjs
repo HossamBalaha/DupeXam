@@ -52,7 +52,8 @@ async function findPort() {
       return candidate;
     }
   }
-  return DEFAULT_PORT;
+  // The loud failure (the old fallback RETURNED the default port the probe just proved busy — the child then died on EADDRINUSE with a raw stack instead of a clean message; the desktop shell's own contract throws here too).
+  throw new Error(`No free port between ${DEFAULT_PORT} and ${DEFAULT_PORT + 99} — free one (or pin PORT=<port>) and relaunch.`);
 }
 
 // The resolved port (pinned when PORT names one, else the probe walk).

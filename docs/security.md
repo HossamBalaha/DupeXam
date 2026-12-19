@@ -2,14 +2,14 @@
 
 ```{admonition} TL;DR
 :class: tip
-The security policy for the supported 0.1.x line: report vulnerabilities through the private reporting channel on the repository or the maintainer's contact page, never a public issue. The threat model covers six risks with their mitigations — phishing pages (CSP default-src 'self'), malicious .recovery files (marker, format-version and SHA-256 checksum validation), stale permissions (re-prompts, re-queried stored handles), XSS (EscapeHtml on every interpolation), framing (a JS frame-buster), and the desktop shell (origin-checked IPC and a scheme-gated openExternal). Read it before filing a report or evaluating the local-only model.
+The security policy for the supported 0.2.x line: report vulnerabilities through the private reporting channel on the repository or the maintainer's contact page, never a public issue. The threat model covers six risks with their mitigations — phishing pages (CSP default-src 'self'), malicious .recovery files (marker, format-version and SHA-256 checksum validation), stale permissions (re-prompts, re-queried stored handles), XSS (EscapeHtml on every interpolation), framing (a JS frame-buster), and the desktop shell (origin-checked IPC and a scheme-gated openExternal). Read it before filing a report or evaluating the local-only model.
 ```
 
 ## Supported versions
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes |
+| 0.2.x | Yes |
 
 ## Reporting a vulnerability
 
@@ -38,3 +38,16 @@ flowchart TD
 - **Stale permissions**: the browser re-prompts before write actions; the app re-queries stored directory handles and never assumes a grant persists.
 - **XSS**: every interpolated string in the interface passes through `EscapeHtml`; the CSP blocks third-party origins (`default-src 'self'`) — `'unsafe-inline'` stays for the framework's inline bootstrap (a static export cannot carry a nonce), so the escaping layer, not the CSP alone, is the inline defense.
 - **Framing and the desktop shell**: the static export cannot deliver `X-Frame-Options` (GitHub Pages strips headers), so the public pages carry a JS frame-buster that breaks the page out of any embedding frame; the desktop shell adds origin-checked IPC guards (the OS-trash bridge rejects any sender that is not the exact local app origin), a scheme-gated `openExternal` (only http(s) URLs reach the system browser), and a window-open policy that never loads external links inside the privileged window.
+
+The same model as a quick-scan matrix — every threat, its surface, the guard and the residual risk you keep:
+
+| Threat | Attack surface | The guard | Residual risk you keep |
+| --- | --- | --- | --- |
+| A phishing clone of the app | A look-alike page asking for a folder grant | CSP `default-src 'self'`; open only the official Pages URL or your own copy | A convincing clone at a different origin is on you to spot in the address bar |
+| A tampered `.recovery` file | An attacker-crafted recovery manifest fed to the restore | Marker + format-version + SHA-256 checksum validation; the loader rejects a mismatch | A full SHA-256 collision is theoretically possible for an attacker with immense resources |
+| Stale folder permissions | A stored grant the browser already revoked | Handles are re-queried on every use, never assumed; the browser re-prompts | None the app can act on — the browser owns the grant |
+| XSS through file names or paths | File names and paths rendered in the results | `EscapeHtml` on every interpolation + the CSP origin block | `'unsafe-inline`' stays for the framework bootstrap (static export, no nonce) — the escaping layer is the inline defense |
+| Clickjacking of the public pages | The workbench framed inside a hostile page | The JS frame-buster (GitHub Pages strips `X-Frame-Options`) | A browser with JavaScript disabled will not break out of a frame — close the tab instead |
+| Hostile bytes in organized files | Metadata (ID3/EXIF/PDF text) shaping folder names | Every cluster key routes through the path sanitizer (hostile runes collapse, `.`/`..` segments neutralized, byte-capped names) | None — a crafted `../../evil` artist tag becomes a literal `_`-folded folder name |
+| A second app instance's interference | Two windows writing one destination | One manifest per operation + per-entry status settling; the undo verifies sizes before adopting | Two CONCURRENT organizers on the same tree can still interleave — run one at a time |
+

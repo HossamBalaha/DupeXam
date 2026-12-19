@@ -11,6 +11,11 @@
   ::after {
     border-color: var(--border, #d7dbe0);
   }
+  /* The document paints the theme background from the FIRST composited frame (the boot script sets the palette variables before paint) — the shell div alone used to leave html/body transparent, so the Electron window's near-black backgroundColor showed as a black flash behind the fading splash on the default LIGHT theme. */
+  html,
+  body {
+    background: var(--bg, #f7f8f9);
+  }
 }
 
 @custom-variant dark (&:is(.dark *));
@@ -156,7 +161,9 @@ html[data-numbers="tabular"] [data-tutorial="status"] { font-variant-numeric: ta
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   min-height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
@@ -362,3 +369,18 @@ html[data-links="underline"] a { text-decoration: underline; text-underline-offs
 /* The readable-spacing switch: the shell's vertical rhythm relaxes (paragraph and list spacing grow) so dense text blocks breathe for readers with dyslexia-adjacent or low-vision profiles. */
 html[data-spacing="readable"] p, html[data-spacing="readable"] li { margin-block: 0.75em; line-height: 1.7; }
 html[data-spacing="readable"] .dupexam-shell { --dupexam-row-gap: 0.625rem; }
+
+/* The UA form controls, scrollbars and <details> markers follow the active palette (light default, dark under .dark). */
+:root { color-scheme: light; }
+.dark { color-scheme: dark; }
+
+/* ── The disabled-control contract (the visual distinction a locked surface owes) ── */
+/* Every disabled form control reads GRAYISH at a glance — a flattened palette, a muted border and the not-allowed cursor — so a locked picker (an analysis running, a scan working) is distinguishable from a clickable one WITHOUT trying it (the bare half-opacity some controls carried read as a hover state, and the native selects carried no disabled styling at all). The rule is global: selects, inputs, textareas, checkboxes, radios and range sliders across the whole app. */
+select:disabled, input:disabled, textarea:disabled, input[type="checkbox"]:disabled, input[type="radio"]:disabled, input[type="range"]:disabled {
+  background: color-mix(in srgb, var(--surface-hover) 60%, transparent);
+  border-color: color-mix(in srgb, var(--border) 55%, transparent);
+  color: var(--text-muted);
+  opacity: 0.65;
+  cursor: not-allowed;
+  filter: grayscale(0.55);
+}

@@ -22,6 +22,7 @@ export const LAYOUT_KEYS = {
   bottomOpen: "dupexam.layout.bottom",
   tab: "dupexam.layout.tab",
   resultsView: "dupexam.results.viewMode",
+  organizerView: "dupexam.organizer.viewMode",
 } as const;
 
 /** The quick-hash window: head + tail 64 KB each, salted with the exact size (one source of truth — the worker reads this). */

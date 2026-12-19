@@ -2,25 +2,25 @@
 
 ```{admonition} TL;DR
 :class: tip
-Every menu, group and item of the seven-menu menubar — File, Edit, Selection, View, Tools, Window, Help — itemized in order with each item's action and shortcut, including the Selection menu's 21 strategies in their seven category submenus and the Edit menu's eight-format Export results submenu. Beyond the menubar it documents the right quick-actions strip, the sources sidebar, the two-tab output panel, the eleven status-footer chips, the app-owned workspace context menu, and the eleven command-palette groups from Navigate to Themes. The right-click layer contrasts the desktop and plain-browser behaviors of Open file… and Open containing folder…, and the mid-scan lock explains which items disable while a scan runs.
+Every menu, group and item of the eight-menu menubar — File, Edit, Selection, View, Tools, Organize, Window, Help — itemized in order with each item's action and shortcut, including the Selection menu's 21 strategies in their seven category submenus and the Edit menu's eight-format Export results submenu. Beyond the menubar it documents the right quick-actions strip, the sources sidebar, the two-tab output panel, the twelve status-footer chips, the app-owned workspace context menu, and the twelve command-palette groups from Navigate to Themes. The right-click layer contrasts the desktop and plain-browser behaviors of Open file… and Open containing folder…, and the mid-scan lock explains which items disable while a scan runs.
 ```
 
 {guilabel} Every menu and menu item, in order — plus the right quick-actions strip, the sources sidebar, the output panel, the status footer, the workspace context menu, and the command palette groups.
 
 ```{mermaid}
 flowchart LR
-  MB[The menubar<br/>seven menus] --> F[File<br/>roots · presets · the scan ·<br/>the app wizard]
+  MB[The menubar<br/>eight menus] --> F[File<br/>roots · presets · the scan ·<br/>the app wizard]
   MB --> E[Edit<br/>selection · pattern · copy]
   MB --> S[Selection<br/>the 21 strategies<br/>in seven categories]
   MB --> V[View<br/>tabs · panels · themes]
+  MB --> O[Organize<br/>the Smart Organizer · cluster preview ·<br/>rule builder · undo]
   MB --> T[Tools<br/>the modals: strategies · recovery ·<br/>operations · log · wasted]
-  MB --> W[Window<br/>layout resets]
+  MB --> W[Window<br/>layout resets · zoom]
   MB --> H[Help<br/>tour · wizard · docs · repo]
   style MB fill:#059669,color:#fff
-```
 
 
-The menubar carries seven menus — File, Edit, Selection, View, Tools, Window, Help — between the brand block (logo and the `v0.1.0` version chip) on the left and the quick-actions strip on the right. Every item carries a lucide icon, and every label flows through the central string table (`src/lib/dupexam/strings.ts`). Items ending in an ellipsis open a further surface; the Help menu's external items open in a new browser tab with `noopener`.
+The menubar carries eight menus — File, Edit, Selection, View, Tools, Organize, Window, Help — between the brand block (logo and the version chip) on the left and the quick-actions strip on the right. Every item carries a lucide icon, and every label flows through the central string table (`src/lib/dupexam/strings.ts`). Items ending in an ellipsis open a further surface; the Help menu's external items open in a new browser tab with `noopener`.
 
 ## File
 
@@ -91,6 +91,29 @@ The Edit menu's Select-all label is static — "Select all but the keepers" — 
 | Keyboard shortcuts | Opens the shortcuts dialog. | — |
 | Show the guided tour | Restarts the eight-step spotlight tour. | — |
 
+## Organize
+
+The eighth menu — the Smart Organizer. One entry point opens the organizer workspace tab with its own technique picker (the per-technique submenus opened the same surface anyway, and they refused to open without a granted root); the analysis (a read-only enumeration + the fingerprint pass for the content techniques) runs first and nothing moves until you press Organize on a previewed plan.
+
+| Item | Opens or does | Reads bytes? |
+| --- | --- | --- |
+| The Smart Organizer… | Opens the organizer workspace tab — fourteen deterministic techniques in one picker (By Type, By Date, By Content, By Pattern), each auto-explaining how it works, what it detects and what the output is; the analysis opens the cluster preview so you see what lands together before anything moves. No granted root needed to open. | on analyze |
+| Cluster Preview… | The fourth tab — the last analysis's clusters listed like the Results tab (enabled after an analysis runs): per-file click opens the preview drawer (metadata + the head bytes as an image/text/hex view) and the per-row compare icon renders the same-cluster pair diff. | — |
+| Rule Builder… | Opens the visual rule builder: ordered rules of extensions, substrings, regexes, size bands and true formats → folders; the saved sets run through the organizer. | No |
+| Undo Last Organization | Replays the newest unrestored organizer manifest — every file returns to its exact original path, idempotently (already-restored files report and skip); a fully restored one never replays. | — |
+
+The fourteen techniques (each a row in the organizer's own picker, grouped by family):
+
+| Family | Technique | One-liner |
+| --- | --- | --- |
+| By Type | By Extension / By Magic Bytes | The claimed type; or the TRUE format from a 37-signature, evidence-ranked dictionary (ZIP children refine by extension — a `.docx` lands under Word documents; the `.iso` signature at 0x8001 is probed on demand). |
+| By Date | Creation / Modification / EXIF-Media | The `YYYY/MM/DD` hierarchies; the media date parses EXIF, ID3, MP4 `mvhd` and PDF `/CreationDate` — the MP4 `moov` and PDF `/Info` blocks (both file-tail structures) get 64 KB tail probes. |
+| By Content | Jaccard · Metadata · Entropy · SimHash · Color histograms · MinHash-LSH · Markov | The seven fingerprint clusters — the formulas render as inline $LaTeX$ in the technique panel ($J(A,B)$, $H = -\sum_i p_i \log_2 p_i$, the Hamming popcount, the Bhattacharyya root, the LSH band curve, the Hellinger form). |
+| By Pattern | Regex / Rule Builder | Your regex's first capture group; your saved rule sets. |
+
+
+The same entries surface in the mobile hamburger menu (the menubar hides below `md`), in the command palette's **Organize** group, and on the quick-actions strip's organizer button. The technique math lives in [the Smart Organizer guide](../guide/organizer.md).
+
 ## Window
 
 | Item | Opens or does | Shortcut |
@@ -124,7 +147,7 @@ The Scan button — runs the real scan of the granted roots, shows the live scan
 
 ## The sources sidebar
 
-The resizable left column (persisted width, `Ctrl+B`): the **Folder roots** header with the Refresh-all button, the **Clear** button (removes every granted root at once behind a confirmation naming the scanned results that leave with them) and the + Add grant (its icon becomes a spinner while a folder grant is loading), one chip per root (the provider tag, the per-root refresh, the remove button), the **loading row** (`role="status"`, a spinner + the label naming the folder being staged — shown across the whole pick → stage span of a grant, while the Add / Refresh / Scan controls and the drop target disable), the scan presets, and the criteria card (min/max size, extensions, exclude, includes, similar matching with the score floor and the Time horizon, byte verification) with the run controls. After an interrupted scan the checkpoint offer (Load the checkpoint / discard) appears at the top of the card. The sidebar collapses with `Ctrl+B`, freeing the workspace.
+The resizable left column (persisted width, `Ctrl+B`): the **Folder roots** header with the Refresh-all button, the **Clear** button (removes every granted root at once behind a confirmation naming the scanned results that leave with them) and the + Add grant (its icon becomes a spinner while a folder grant is loading), one chip per root (the provider tag, the per-root refresh, the remove button), the **loading row** (`role="status"`, a spinner + the label naming the folder being staged — shown across the whole pick → stage span of a grant, while the Add / Refresh / Scan controls and the drop target disable), the scan presets, and the criteria card (min/max size, extensions, exclude, includes, similar matching with the score floor and the Time horizon, byte verification) with the run controls. After an interrupted scan the checkpoint offer (Load the checkpoint / discard) appears at the top of the card — but only while the checkpoint's roots are still reachable (granted now, or restorable from the saved session snapshot); an unreachable checkpoint never surfaces (it is discarded at boot). The sidebar collapses with `Ctrl+B`, freeing the workspace.
 
 ## The bottom panel
 
@@ -154,6 +177,7 @@ Chips, left to right: the **scan phase** (with per-stage detail on hover), **fil
 | Data | Clear the clipboard history · Export the operation history as CSV. |
 | Scan presets | Run saved scan “…” — one dynamic entry per saved scan preset. Dimmed with the 🔒 glyph while a scan runs (a preset rewrites the criteria and starts a scan). |
 | Strategies | Strategy: … — one entry per registry strategy (21). Dimmed with the 🔒 glyph while a scan runs. |
+| Organize | Open the Smart Organizer tab · Open the cluster preview · Open the visual rule builder · Undo the last organization |
 | Themes | Theme: … — one entry per theme (21). |
 
 ## The right-click layer

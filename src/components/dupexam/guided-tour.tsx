@@ -21,7 +21,7 @@ interface TourStep {
 const TOUR_STEPS: TourStep[] = [
   {
     title: "The menu bar",
-    body: `File grants roots and runs scans, Selection holds the ${STRATEGIES.length} keeper strategies, View switches tabs, panels and the ${THEMES.length} themes, Window resets the layout, Help reaches the app wizard, this tour, the docs and the repository. Every trigger carries a tooltip.`,
+    body: `File grants roots and runs scans, Selection holds the ${STRATEGIES.length} keeper strategies, View switches tabs, panels and the ${THEMES.length} themes, Organize opens the Smart Organizer (fourteen deterministic clustering techniques over a granted folder, with the manifest-first undo), Window resets the layout, Help reaches the app wizard, this tour, the docs and the repository. Every trigger carries a tooltip.`,
     target: "[data-tutorial='menubar']",
     placement: "below",
   },
@@ -285,7 +285,7 @@ export function GuidedTour({ onClose }: { onClose(): void }) {
         </>
       )}
       {/* The tour card (positioned per placement; the pop animation rides the dupexam-tour-card class). The onKeyDown Tab trap keeps focus inside the card — the dialog is aria-modal, so focus escaping behind the overlay to the dimmed (and blocked) workbench broke the modal contract. */}
-      <div className="dupexam-tour-card absolute rounded-lg border-2 border-[var(--primary)] bg-[var(--surface)] p-3 shadow-2xl" style={cardStyle} onKeyDown={(event) => { if (event.key === "Tab") { event.preventDefault(); const focusables = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not([disabled])")); if (focusables.length > 0) { const currentIdx = focusables.indexOf(document.activeElement as HTMLElement); focusables[(event.shiftKey ? Math.max(0, currentIdx - 1) : (currentIdx + 1) % focusables.length)]?.focus(); } } }}>
+      <div className="dupexam-tour-card absolute rounded-lg border-2 border-[var(--primary)] bg-[var(--surface)] p-3 shadow-2xl" style={cardStyle} onKeyDown={(event) => { if (event.key === "Tab") { event.preventDefault(); const focusables = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not([disabled])")); if (focusables.length > 0) { const currentIdx = focusables.indexOf(document.activeElement as HTMLElement); focusables[(event.shiftKey ? (currentIdx <= 0 ? focusables.length - 1 : currentIdx - 1) : (currentIdx + 1) % focusables.length)]?.focus(); } } }}>
         <div className="flex items-center gap-2 text-xs font-semibold">
           Guided tour
           <span className="text-[10px] font-normal text-[var(--text-muted)]">Step {step + 1} of {TOUR_STEPS.length} · {Math.round(((step + 1) / TOUR_STEPS.length) * 100)}%</span>
