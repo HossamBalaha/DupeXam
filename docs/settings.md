@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-Every setting, its shape, and its default: 63 keys across the ten localStorage tabs (Appearance 5, Accessibility 11, Interface 6, Behavior 3, Performance 9, Scan 11, Organization 9, Notifications 6, Logs 3) plus the four desktop-shell rows that persist to dupexam-desktop.json instead. The dialog is a fixed-height vertical rail whose ten tabs pin to the top, with a flat search matching labels, hints, keywords and tab names; the very first run opens on Appearance and later opens restore the last-used tab. Storage is schema v5 under dupexam.settings.v1, deep-merged over defaults with version-checked import, and the themeId + themeMode pair is coherent by construction.
+Every setting, its shape, and its default: 68 keys across the ten tabs (Appearance 5, Accessibility 11, Interface 6, Behavior 3, Performance 9, Scan 13, Organization 9, Notifications 7, Data 5) plus the four desktop-shell rows that persist to dupexam-desktop.json instead. The dialog is a fixed-height vertical rail whose ten tabs pin to the top, with a flat search matching labels, hints, keywords and tab names; the very first run opens on Appearance and later opens restore the last-used tab. Storage is schema v5 under dupexam.settings.v1, deep-merged over defaults with version-checked import, and the themeId + themeMode pair is coherent by construction.
 ```
 
 {guilabel} Every setting, its shape, and its default — persisted instantly in `localStorage` under the key `dupexam.settings.v1` (schema v5, deep-merged over defaults; an older file imports with a version warning and the missing sections fill from defaults).
@@ -72,6 +72,7 @@ The theme pair (`themeId` + `themeMode`) is **coherent by construction**: pickin
 | --- | --- | --- |
 | `ui.menuTooltips` | boolean (the menubar trigger title hints) | `false` |
 | `ui.hintTooltips` | boolean (the toolbar hover cards and menu-item titles) | `true` |
+| `ui.interfaceLocale` | `en` / `es` / `fr` / `de` — the interface language pack (the menubar, the sidebar and the dialog titles render in this locale) | `en` |
 | `ui.clipboardCapacity` | 5 / 10 / 25 | `10` |
 | `ui.confirmLogClear` | boolean (a confirmation before the log clears) | `true` |
 | `ui.jumpToResults` | boolean (switch to the Results tab when a scan finishes) | `true` |
@@ -107,6 +108,7 @@ The theme pair (`themeId` + `themeMode`) is **coherent by construction**: pickin
 | `scan.skipZero` | boolean | `false` |
 | `scan.similar` | boolean (fuzzy matching) | `false` |
 | `scan.scoreMin` | Fuzzy score threshold (0–100, clamped) | `70` |
+| `scan.perceptualBias` | The similar-matching blend's perceptual share (0 metadata-led … 100 pixels-led; the blend renormalizes to the same 0-100 scale, text corpora keep a metadata floor) | `50` |
 | `scan.timeHorizonDays` | The similar-matching time window in days (1–3650, clamped) | `180` |
 | `scan.verifyBytes` | boolean (byte verification ships ON — exact groups compare literally before reporting) | `true` |
 | `scan.defaultExclude` | Glob | `{node_modules,.git,.dupexam-trash}` |

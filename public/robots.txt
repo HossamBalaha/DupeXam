@@ -2,3 +2,5 @@ User-agent: *
 Allow: /
 
 Sitemap: https://hossambalaha.github.io/DupeXam/sitemap.xml
+# The documentation lives on a second origin with its own sitemap:
+# https://dupexam.readthedocs.io/sitemap.xml — crawlers index the manual there.

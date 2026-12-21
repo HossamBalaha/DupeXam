@@ -14,13 +14,13 @@ import { useIde, IsScanning, type OrganizerSession } from "@/components/dupexam/
 import { SetOrganizerAnalyzing } from "@/lib/dupexam/organizer-analyzing";
 import { SetLiveOrganizerStats, EmptyOrganizerStats, GetLiveOrganizerStats, useLiveOrganizerStats, WaitForOrganizerResume, WakeOrganizerWaiters, type OrganizerAnalysisPhase } from "@/lib/dupexam/organizer-stats";
 import { LAYOUT_KEYS } from "@/lib/dupexam/config";
-import { FormatBytes, FormatDate, FormatDurationMs, ParseSize } from "@/lib/dupexam/utils";
+import { DownloadText, FormatBytes, FormatDate, FormatDurationMs, ParseSize } from "@/lib/dupexam/utils";
 import { Logger } from "@/lib/dupexam/logger";
 import { GetDesktopBridge, OpenFileWithDefaultApp, RevealFileInFolder } from "@/lib/dupexam/fs-compat";
 import { OrganizerPool } from "@/lib/dupexam/organizer-pool";
 import { RuleBuilderCore } from "@/components/dupexam/rule-builder";
 import {
-  BuildOrganizePlan, ExecuteOrganize, LoadRuleSets, TechniqueById, EXTENSION_CATEGORIES,
+  BuildOrganizePlan, ExecuteOrganize, LoadRuleSets, SaveRuleSets, TechniqueById, EXTENSION_CATEGORIES, ExportRuleSetJson, ImportRuleSetJson,
   type OrganizeFile, type OrganizePlan, type OrganizeTechniqueId, type OrganizeRuleSet, type OrganizeTechnique,
 } from "@/lib/dupexam/organizer";
 
@@ -222,6 +222,8 @@ function OrganizeRunPanel({ session, compact }: { session: OrganizerSession; com
   const root = ide.roots.find((entry) => entry.Name.toLowerCase() === session.RootName.toLowerCase()) ?? null;
   // The scan guard (an organizing run while a scan works over the same tree would race the enumeration).
   const scanning = IsScanning(ide.scan);
+  // The privacy-scrub toggle (EXIF/ID3 strip on move — the desktop build rewrites the header region in place; the browser build cannot rewrite bytes in a granted folder and the toast says so).
+  const [stripMetadata, setStripMetadata] = React.useState(false);
   // The run launch (the dry-run report or the guarded move loop).
   const launch = async (dryRun: boolean) => {
     if (!root) {
@@ -258,6 +260,13 @@ function OrganizeRunPanel({ session, compact }: { session: OrganizerSession; com
     organizerRunCancel = false;
     SetOrganizerRun({ Running: true, Done: 0, Total: session.Plan.Entries.length, Last: "", OpId: "" });
     try {
+      // The privacy-scrub honesty gate (the browser build cannot rewrite bytes in a granted folder — the strip silently degrades to nothing without this toast naming it).
+      if (stripMetadata && !dryRun) {
+        const bridge = GetDesktopBridge();
+        if (!bridge?.stripMetadata) {
+          ide.Toast("The metadata strip needs the desktop build — in this browser the files move with their EXIF/ID3 tags intact.", "warning", "Strip unavailable");
+        }
+      }
       const outcome = await ExecuteOrganize({
         Root: root,
         Files: session.Files,
@@ -265,6 +274,7 @@ function OrganizeRunPanel({ session, compact }: { session: OrganizerSession; com
         DestinationFolder: session.DestinationFolder,
         ConflictPolicy: session.ConflictPolicy,
         DryRun: dryRun,
+        StripMetadata: stripMetadata,
         ChunkBytes: ide.settings.performance.hashChunk,
         // The 100ms throttle (the executor ticks PER FILE — the store notifies both mounted run panels each time; the scan pipeline's own MakeThrottle cadence).
         OnProgress: (() => { let lastTick = 0; return (done: number, total: number, last: string) => { const now = Date.now(); if (now - lastTick >= 100 || done === total) { lastTick = now; SetOrganizerRun({ Done: done, Total: total, Last: last }); } }; })(),
@@ -273,7 +283,9 @@ function OrganizeRunPanel({ session, compact }: { session: OrganizerSession; com
       SetOrganizerRun({ Running: false, OpId: outcome.OpId });
       // The outcome toasts (the manifest's landing is named in every non-dry line).
       if (dryRun) {
-        ide.Toast(`The dry run listed ${outcome.DryRunLines.length.toLocaleString()} destination lines — nothing moved, nothing created.`, "info", "Dry run complete");
+        // The vanished line (the report names the stale plan rows the real run would skip — the toast carries it too so the skip count never reads as an unexplained mystery).
+        const dryVanishedLine = outcome.VanishedCount ? ` ${outcome.VanishedCount.toLocaleString()} source${outcome.VanishedCount === 1 ? " was" : "s were"} already gone (stale plan rows — re-analyze for a fresh plan).` : "";
+        ide.Toast(`The dry run listed ${outcome.DryRunLines.length.toLocaleString()} destination lines — nothing moved, nothing created.${dryVanishedLine}`, "info", "Dry run complete");
       } else if (outcome.Reason) {
         ide.Toast(outcome.Reason, "danger", "Organize refused");
       } else {
@@ -289,7 +301,10 @@ function OrganizeRunPanel({ session, compact }: { session: OrganizerSession; com
           ide.BumpTreeVersion();
           ide.MarkOrganizerSessionSettled();
           const manifestLine = outcome.ManifestOk ? `the recovery manifest ${outcome.OpId}.recovery landed in “${root.Name}” first` : "the recovery manifest could NOT be written — nothing moved";
-          ide.Toast(`Organized ${outcome.Succeeded.toLocaleString()} files into “${session.DestinationFolder}/” (${outcome.Skipped.toLocaleString()} skipped, ${outcome.Failed.toLocaleString()} failed) — ${manifestLine}. Undo it from Organize ▸ Undo last organization.`, outcome.Failed || !outcome.ManifestOk ? "warning" : "success", "Organization complete");
+          // The vanished-source line (files that were missing at move time — named so the skip count never reads as an unexplained mystery).
+          const vanishedLine = outcome.VanishedCount ? `${outcome.VanishedCount.toLocaleString()} source${outcome.VanishedCount === 1 ? " was" : "s were"} already gone (stale plan rows — re-analyze for a fresh plan)` : "";
+          const skipLine = `${outcome.Skipped.toLocaleString()} skipped${vanishedLine ? ` — ${vanishedLine}` : ""}`;
+          ide.Toast(`Organized ${outcome.Succeeded.toLocaleString()} files into “${session.DestinationFolder}/” (${skipLine}, ${outcome.Failed.toLocaleString()} failed) — ${manifestLine}. Undo it from Organize ▸ Undo last organization.`, outcome.Failed || !outcome.ManifestOk ? "warning" : "success", "Organization complete");
         }
       }
     } catch (error) {
@@ -311,6 +326,11 @@ function OrganizeRunPanel({ session, compact }: { session: OrganizerSession; com
         </Button>
         {!compact && <span className="text-[11px] text-[var(--text-muted)]">{session.Plan.Clusters.length.toLocaleString()} clusters · {session.Plan.Unmatched.toLocaleString()} stay put</span>}
       </div>
+      {/* The privacy-scrub toggle (EXIF/ID3 strip on move — the desktop build rewrites the header region in place; the browser build cannot and the toast names it at launch). */}
+      <label className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+        <input type="checkbox" checked={stripMetadata} onChange={(event) => setStripMetadata(event.target.checked)} className="size-3.5 accent-[var(--primary)]" disabled={run.Running} />
+        Strip EXIF/ID3 metadata when moving (privacy scrubbing — the desktop build rewrites the header region in place)
+      </label>
       {/* The live progress strip. */}
       {run.Running && (
         <div className="space-y-1">
@@ -505,9 +525,10 @@ export function OrganizerTabBody() {
     if (!bridge?.fileTimes || !root?.Granted?.OsPath) {
       return times;
     }
-    for (const file of list) {
-      // The cooperative yield + the cancel probe (100k files = 100k serialized IPC calls — the loop never froze the tab and never ignored a cancel before).
-      if (list.indexOf(file) % 500 === 0) {
+    for (let fileIdx = 0; fileIdx < list.length; fileIdx += 1) {
+      const file = list[fileIdx];
+      // The cooperative yield + the cancel probe (100k files = 100k serialized IPC calls — the loop never froze the tab and never ignored a cancel before). The INDEX counts the cadence now — the old list.indexOf(file) re-scanned the array from its head on every iteration (an O(n^2) walk over a 100k-file analysis).
+      if (fileIdx % 500 === 0) {
         if (cancelAnalyzeRef.current) {
           break;
         }
@@ -741,6 +762,41 @@ export function OrganizerTabBody() {
                   {ruleSets.map((set) => <option key={set.Id} value={set.Id}>{set.Label} ({set.Rules.length} rules)</option>)}
                 </select>
                 <p className="text-[11px] text-[var(--text-muted)]">{ruleSets.length === 0 ? "No rule sets saved yet — open The rule builder card on the right (or Organize ▸ Rule builder…) and compose one." : "The rules evaluate top-down; the first match wins, then the catch-all folder."}</p>
+                {/* The share/backup pair (export one set as JSON — the same shape the import reads back; a wrong-shape file refuses at the parse boundary, never at the plan builder). */}
+                <div className="flex flex-wrap gap-1.5">
+                  <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" disabled={!ruleSetId} title="Export the selected rule set as a shareable JSON file — back it up or hand it to another user" onClick={() => {
+                    const set = ruleSets.find((entry) => entry.Id === ruleSetId);
+                    if (!set) {
+                      return;
+                    }
+                    DownloadText(`dupexam-rules-${set.Label.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.json`, ExportRuleSetJson(set), "application/json");
+                    ide.Toast(`The rule set "${set.Label}" exported — ${set.Rules.length} rules as shareable JSON.`, "success", "Rule set exported");
+                  }}>Export set…</Button>
+                  <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" title="Load a rule-set JSON export — it lands as a new saved set (never overwriting an existing one)" onClick={() => {
+                    const input = document.createElement("input");
+                    input.type = "file";
+                    input.accept = ".json,application/json";
+                    input.onchange = () => {
+                      const file = input.files?.[0];
+                      if (!file) {
+                        return;
+                      }
+                      void file.text().then((text) => {
+                        const outcome = ImportRuleSetJson(text);
+                        if (!outcome.Ok) {
+                          ide.Toast(outcome.Reason, "danger", "Import refused");
+                          return;
+                        }
+                        const merged = [...LoadRuleSets().filter((entry) => entry.Id !== outcome.Set.Id), outcome.Set];
+                        SaveRuleSets(merged);
+                        setRuleSets(merged);
+                        setRuleSetId(outcome.Set.Id);
+                        ide.Toast(`The rule set "${outcome.Set.Label}" imported — ${outcome.Set.Rules.length} rules, now the active set.`, "success", "Rule set imported");
+                      });
+                    };
+                    input.click();
+                  }}>Import set…</Button>
+                </div>
               </div>
             )}
 
@@ -939,7 +995,7 @@ export function OrganizerPreviewTabBody() {
   const ide = useIde();
   // The shared session (the preview renders it; the empty state directs to the organizer tab when it is absent).
   const session = ide.organizerSession;
-  // The expanded cluster keys (the first cluster starts open).
+  // The expanded cluster keys (the FIRST cluster starts open — a landed analysis opens onto its biggest visible review surface, not an all-collapsed list).
   const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set());
   // The file-list cap per cluster (the "show all" button lifts it per key).
   const [caps, setCaps] = React.useState<Map<string, number>>(() => new Map());
@@ -967,22 +1023,11 @@ export function OrganizerPreviewTabBody() {
   // The tree-epoch verdicts: STALE (a restore/disposition/other organization moved files since this analysis) and SETTLED (this plan already organized — the run panel locks).
   const stale = session !== null && session.TreeVersion !== ide.treeVersion;
   const settled = session?.Settled === true;
-  // The empty state (no analysis yet — the organizer tab is one click away).
-  if (!session) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-        <Boxes className="size-10 text-[var(--text-muted)]" aria-hidden="true" />
-        <p className="text-sm font-medium">No cluster preview yet.</p>
-        <p className="max-w-md text-xs text-[var(--text-muted)]">Run an analysis in the Smart Organizer tab — the clusters it finds open here, listed like the Results tab, before anything moves.</p>
-        <Button variant="outline" size="sm" onClick={() => ide.OpenOrganizer()}>Open the Smart Organizer</Button>
-      </div>
-    );
-  }
-  // The per-cluster file rows (built once per render from the plan's entries — the Idx space indexes the session's files; the File handle rides along so the media previews resolve without a second lookup).
+  // The per-cluster file rows (built once per render from the plan's entries — the Idx space indexes the session's files; the File handle rides along so the media previews resolve without a second lookup). A null session renders empty maps (the empty-state return below owns that screen).
   const rowsByCluster = new Map<string, { Idx: number; Name: string; RelPath: string; Size: number; File: File | null; Ext: string }[]>();
   const matchedIdx = new Set<number>();
-  for (const entry of session.Plan.Entries) {
-    const file = session.Files[entry.Idx];
+  for (const entry of session?.Plan.Entries ?? []) {
+    const file = session?.Files[entry.Idx];
     if (!file) {
       continue;
     }
@@ -992,7 +1037,7 @@ export function OrganizerPreviewTabBody() {
     rowsByCluster.set(entry.ClusterKey, rows);
   }
   // The unmatched files (the entries the technique left in place — the Set probe, never the O(files × entries) walk).
-  const unmatched = session.Files.filter((file) => !matchedIdx.has(file.Idx));
+  const unmatched = (session?.Files ?? []).filter((file) => !matchedIdx.has(file.Idx));
   // The per-cluster extension chips (the top 3 extensions by file count — a cluster's composition at a glance).
   const extChipsByCluster = new Map<string, { Ext: string; Count: number }[]>();
   for (const [key, rows] of rowsByCluster) {
@@ -1007,16 +1052,16 @@ export function OrganizerPreviewTabBody() {
   }
   // The search + the sort applied to the cluster list (the biggest cluster surfaces first under "size"; "plan" keeps the build order).
   const needle = settledClusterQuery.trim().toLowerCase();
-  const visibleClusters = session.Plan.Clusters
+  const visibleClusters = (session?.Plan.Clusters ?? [])
     .filter((cluster) => !needle || cluster.Key.toLowerCase().includes(needle) || (rowsByCluster.get(cluster.Key) ?? []).some((row) => row.Name.toLowerCase().includes(needle) || row.RelPath.toLowerCase().includes(needle)))
     .slice()
     .sort((a, b) => clusterSort === "size" ? b.Bytes - a.Bytes : clusterSort === "count" ? b.Count - a.Count : clusterSort === "name" ? a.Key.localeCompare(b.Key) : 0);
   // The largest cluster's byte figure (the per-cluster share bars scale against it).
-  const maxClusterBytes = Math.max(1, ...session.Plan.Clusters.map((cluster) => cluster.Bytes));
+  const maxClusterBytes = Math.max(1, ...(session?.Plan.Clusters ?? []).map((cluster) => cluster.Bytes));
   // The stats header figures (the analyzed total, the matched share, the destination footprint).
-  const analyzedTotal = session.Files.length;
-  const matchedTotal = session.Plan.Entries.length;
-  const matchedBytes = session.Plan.Clusters.reduce((acc, cluster) => acc + cluster.Bytes, 0);
+  const analyzedTotal = session?.Files.length ?? 0;
+  const matchedTotal = session?.Plan.Entries.length ?? 0;
+  const matchedBytes = session?.Plan.Clusters.reduce((acc, cluster) => acc + cluster.Bytes, 0) ?? 0;
   // The expand toggle.
   const toggle = (key: string) => {
     setExpanded((prev) => {
@@ -1033,6 +1078,37 @@ export function OrganizerPreviewTabBody() {
   const lift = (key: string) => {
     setCaps((prev) => new Map(prev).set(key, (prev.get(key) ?? 25) * 4));
   };
+  // The landed-session auto-open (the FIRST cluster of a fresh analysis opens once — the "landed onto a collapsed board" gap: a new session rendered an all-collapsed list and the user clicked before anything was reviewable). Hoisted ABOVE the empty-state return so the hook order never varies.
+  React.useEffect(() => {
+    if (session?.Plan.Clusters.length && session.Plan.Clusters.length > 0) {
+      const firstKey = session.Plan.Clusters[0].Key;
+      setExpanded((prev) => (prev.size === 0 ? new Set([firstKey]) : prev));
+    }
+  }, [session]);
+  // The keyboard cluster walker (ArrowDown/ArrowUp move the focused cluster card, Enter/Space toggle it — the cards are buttons so the roving walk stays native, but a keydown on the CARD row still beats a mouse-only review at every cluster count).
+  const onClusterCardKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      // The sibling cards walk (the browser moves the focus; the walker just prevents the page scroll the arrow would otherwise cause).
+      event.preventDefault();
+      const cards = Array.from(event.currentTarget.closest("div[data-cluster-list]")?.querySelectorAll<HTMLButtonElement>("button[data-cluster-header]") ?? []);
+      const at = cards.indexOf(event.currentTarget);
+      const to = event.key === "ArrowDown" ? at + 1 : at - 1;
+      if (to >= 0 && to < cards.length) {
+        cards[to].focus();
+      }
+    }
+  };
+  // The empty state (no analysis yet — the organizer tab is one click away).
+  if (!session) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+        <Boxes className="size-10 text-[var(--text-muted)]" aria-hidden="true" />
+        <p className="text-sm font-medium">No cluster preview yet.</p>
+        <p className="max-w-md text-xs text-[var(--text-muted)]">Run an analysis in the Smart Organizer tab — the clusters it finds open here, listed like the Results tab, before anything moves.</p>
+        <Button variant="outline" size="sm" onClick={() => ide.OpenOrganizer()}>Open the Smart Organizer</Button>
+      </div>
+    );
+  }
   return (
     <div className="dupexam-scroll h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-[110rem] p-6">
@@ -1127,7 +1203,14 @@ export function OrganizerPreviewTabBody() {
         </div>
 
         {/* The cluster cards (the results-style review: one card per cluster, expandable file lists — searched, sorted, with a share bar and composition chips). */}
-        <div className="mt-4 space-y-2" data-tutorial="organizer-preview">
+        <div className="mt-4 space-y-2" data-tutorial="organizer-preview" data-cluster-list="1">
+          {/* The expand-all / collapse-all row (a many-cluster board walked one click at a time was the reviewer's loudest complaint — one chord opens or closes the whole review). */}
+          {visibleClusters.length > 1 && (
+            <div className="flex items-center justify-end gap-1.5">
+              <button type="button" onClick={() => setExpanded(new Set(visibleClusters.map((cluster) => cluster.Key)))} className="rounded border px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]" title="Open every visible cluster's file list">Expand all</button>
+              <button type="button" onClick={() => setExpanded(new Set())} className="rounded border px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]" title="Close every cluster's file list">Collapse all</button>
+            </div>
+          )}
           {visibleClusters.length === 0 && (
             <div className="rounded-md border border-dashed px-4 py-6 text-center text-xs text-[var(--text-muted)]">No cluster matches “{clusterQuery}” — clear the search to see all {session.Plan.Clusters.length.toLocaleString()} clusters.</div>
           )}
@@ -1140,8 +1223,8 @@ export function OrganizerPreviewTabBody() {
             const sharePct = Math.max(2, Math.round((cluster.Bytes / maxClusterBytes) * 100));
             return (
               <div key={cluster.Key} className="rounded-md border bg-[var(--surface)]">
-                {/* The card header — the click expands (the chevron mirrors the open state); the byte-share bar + the extension chips carry the composition. */}
-                <button type="button" onClick={() => toggle(cluster.Key)} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-hover)]">
+                {/* The card header — the click expands (the chevron mirrors the open state); the byte-share bar + the extension chips carry the composition. The ArrowUp/ArrowDown keys walk the cluster cards (the results table's row-walk rhythm). */}
+                <button type="button" data-cluster-header="1" onClick={() => toggle(cluster.Key)} onKeyDown={onClusterCardKeyDown} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-hover)]">
                   <ChevronRight className={`size-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
                   <span className="min-w-0 break-all font-mono text-xs font-medium">{session.DestinationFolder}/{cluster.Key}</span>
                   <span className="hidden shrink-0 gap-1 sm:flex" aria-hidden="true">

@@ -1,6 +1,6 @@
 /** The organizer's fingerprint worker lane: one file in, one complete deterministic content analysis out. The lane samples the head of the file (16 KB max — the entropy, SimHash, Markov, magic-byte and metadata techniques read the same sample the pipeline's quick checksum reads), decodes a 4,096-character text window for the token techniques, and decodes a 32×32 thumbnail for the color histogram. Everything here is pure and deterministic — the same bytes produce the same fingerprint on every machine — so the clustering that runs on the main thread over these fingerprints is reproducible. */
 import {
-  ColorHistogram, DecodeTextSample, DetectMagic, EmptyMetadata, IsTextLike,
+  ColorHistogram, DecodeTextSample, DetectMagic, EmptyMetadata, IsTextLike, SniffAmbiguous,
   MarkovProfile, MinHashSignature, ParseExif, ParseId3, ParseMp4Date, ParsePdfMeta,
   ShannonEntropy, SimHash64, WordTokens,
   MINHASH_ROWS,
@@ -81,6 +81,8 @@ export async function ComputeFingerprint(job: OrganizerJob): Promise<OrganizerRe
   const simhash = head.length >= 3 ? SimHash64(head, 3).toString(16).padStart(16, "0") : null;
   const markov = head.length >= 2 ? MarkovProfile(head).join(",") : null;
   let magic = head.length >= 4 ? DetectMagic(head) : null;
+  // The ambiguous-header heuristic (only when NO signature matched — the fixed-feature scorer names the likely family; the plan's notes carry it as a hint, never a cluster label).
+  const sniff = magic === null && head.length >= 8 ? SniffAmbiguous(head) : { Label: null, Confidence: 0 };
 
   // The extension (the parser dispatch + the ZIP-child refinement below read it).
   const ext = job.File.name.includes(".") ? job.File.name.slice(job.File.name.lastIndexOf(".")).toLowerCase() : "";
@@ -203,6 +205,8 @@ export async function ComputeFingerprint(job: OrganizerJob): Promise<OrganizerRe
 
   // The color histogram (the 32×32 thumbnail decode — only for the decodable image extensions).
   let histogram: string | null = null;
+  // The perceptual dHash (the 64-bit visual fingerprint the visual-simhash organizer technique reads — computed from the SAME thumbnail decode the histogram uses, zero extra reads).
+  let phash: string | null = null;
   if (IMAGE_EXTS.test(ext)) {
     try {
       const bitmap = await createImageBitmap(job.File, { resizeWidth: 32, resizeHeight: 32, resizeQuality: "low" });
@@ -214,6 +218,26 @@ export async function ComputeFingerprint(job: OrganizerJob): Promise<OrganizerRe
           context.drawImage(bitmap, 0, 0, 32, 32);
           const imageData = context.getImageData(0, 0, 32, 32);
           histogram = [...ColorHistogram(imageData.data, 32 * 32)].join(",");
+          // The dHash grid: 8x8 grayscale, each pixel compares with its RIGHT neighbor — one bit per pair, 64 bits total (the same construction utils.ts PerceptualHash uses, inlined for the worker lane).
+          const gray = new Float64Array(64);
+          for (let y = 0; y < 8; y += 1) {
+            for (let x = 0; x < 8; x += 1) {
+              const offset = (y * 32 + x) * 4;
+              gray[y * 8 + x] = 0.299 * imageData.data[offset] + 0.587 * imageData.data[offset + 1] + 0.114 * imageData.data[offset + 2];
+            }
+          }
+          let hashBig = 0n;
+          let bit = 0;
+          for (let y = 0; y < 8; y += 1) {
+            for (let x = 0; x < 7; x += 1) {
+              const left = gray[y * 8 + x];
+              const right = gray[y * 8 + x + 1];
+              const bitValue = left > right ? 1n : 0n;
+              hashBig |= bitValue << BigInt(63 - bit);
+              bit += 1;
+            }
+          }
+          phash = hashBig.toString(16).padStart(16, "0");
         }
       } finally {
         // The release runs on EVERY path (a throw from drawImage/getImageData on a corrupt or oversized bitmap used to skip close() — a lane grinding hostile images leaked bitmap after bitmap until it OOMed and the pool misread the death as a dead lane class).
@@ -234,9 +258,12 @@ export async function ComputeFingerprint(job: OrganizerJob): Promise<OrganizerRe
     Tokens: tokens,
     Markov: markov,
     Histogram: histogram,
+    Phash: phash,
     Metadata: metadata,
     MediaDateMs: mediaDateMs,
     Magic: magic,
+    SniffHint: sniff.Label,
+    SniffConfidence: sniff.Confidence,
     TooShort: head.length < 3,
   };
   return { Kind: "Done", Id: job.Id, Fingerprint: fingerprint, Reason: "" };

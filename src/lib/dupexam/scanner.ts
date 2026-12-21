@@ -65,7 +65,7 @@ export const Scanner = {
         const display = rel ? `${root.Name}/${rel}` : root.Name;
         skippedDirs.push({ rel: display, reason });
       };
-      for await (const entry of grant.Enumerate(criteria.SkipHidden || filters.Exclude ? dirFilter : undefined, onDirError)) {
+      for await (const entry of grant.Enumerate((criteria.SkipHidden || filters.Exclude || filters.RootExcludes.length > 0) ? dirFilter : undefined, onDirError)) {
         // Abort checkpoint.
         if (shouldAbort()) {
           return false;

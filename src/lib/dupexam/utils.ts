@@ -259,6 +259,20 @@ export async function CopyToClipboard(text: string): Promise<boolean> {
 }
 
 /** Trigger a plain text download. */
+/** Download one binary file through the ordinary save flow (the same blob-URL anchor dance — the SQLite container and other binary exports land through it). */
+export function DownloadBinary(filename: string, bytes: Uint8Array, mime = "application/octet-stream"): void {
+  // The blob URL lifecycle (a copy of the bytes — the caller's buffer is free after the click).
+  const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+}
+
 export function DownloadText(filename: string, text: string, mime = "text/plain"): void {
   // The blob URL lifecycle.
   const blob = new Blob([text], { type: mime });

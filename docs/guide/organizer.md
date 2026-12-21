@@ -8,7 +8,7 @@ the scan pipeline uses. Every organized move is guarded the same way a dispositi
 checksum-validated `.recovery` manifest and an IndexedDB backup land **before the first byte
 moves**, so Organize ▸ **Undo last organization** replays the exact original paths.
 
-```{admonition} The one-minute version
+```{admonition} TL;DR
 :class: tip
 1. Open **Organize ▸ The Smart Organizer…** (`Ctrl+3`) — the workspace grows a third tab (no root
    needed to open; the tab itself guides the grant).
@@ -26,7 +26,7 @@ moves**, so Organize ▸ **Undo last organization** replays the exact original p
    so); the fresh analysis reopens the preview automatically the moment it lands (`Ctrl+4`):
    every cluster a card, every file listed, exactly like the Results tab — you see what is
    collected together BEFORE anything moves.
-4. Leave **Dry run** on for the first pass, read the destination lines, then uncheck it.
+4. Leave **Dry run** on for your first run, read the destination lines, then uncheck it.
 5. Press **Organize** — the manifest lands first, the moves follow, and Organize ▸ **Undo last
    organization** opens the recovery dialog with the same preview, remembered folders, restore
    buttons and report a loaded `.recovery` file gets.
@@ -116,6 +116,9 @@ The analysis's landing surface — a review workbench over the clusters, not jus
 | **The stats strip** | Four cells — Matched (count + %), Bytes organized, Clusters, Biggest cluster — the plan's shape at a glance. |
 | **The search box** | Substring search over cluster keys AND member names/paths — the one cluster you came to find. |
 | **The sort picker** | Plan order, Largest first (bytes), Most files first, or Name A→Z. |
+| **The expand/collapse-all row** | Two chords open or close every visible cluster's file list at once (rendered when more than one cluster is visible). |
+| **The keyboard cluster walk** | `ArrowDown`/`ArrowUp` on a focused cluster header moves the focus to the next/previous cluster card; `Enter`/`Space` toggles it — a full keyboard review over any cluster count. |
+| **The first-cluster auto-open** | A freshly landed analysis opens its first cluster card expanded, so the board never lands as an all-collapsed list. |
 | **The per-cluster share bar** | Each cluster header carries a bar sized against the biggest cluster's bytes. |
 | **The extension chips** | Each header shows its top 3 extensions by count (`.jpg ×412`) — a cluster's composition without expanding it. |
 | **The cluster cards** | Destination folder, file/byte counts, an expandable capped file list (name, size, relative path) with "show all" lifts. |
@@ -125,6 +128,20 @@ The analysis's landing surface — a review workbench over the clusters, not jus
 | **The run panel** | The dry-run and organize buttons live here too — the run panel is shared, so a run started in either tab reports its live progress in both and one cancel stops it. |
 
 ## The flow
+
+```{mermaid}
+flowchart TD
+  A[Grant a folder root] --> B[Pick a technique] --> C[Analyze<br/>enumerate + fingerprint in the worker pool] --> D[The deterministic plan<br/>clusters, counts, bytes] --> E{Dry run first?}
+  E -- yes --> F[Destination preview<br/>nothing moves] --> G
+  E -- no --> G[Organize<br/>manifest lands BEFORE the first byte] --> H{Source vanished at move time?}
+  H -- "yes (deleted or moved after the analysis)" --> I[Named skip — the stale row<br/>never a failure]
+  H -- no --> J[The verified move<br/>conflict-resolved names]
+  I --> K[The final manifest<br/>Succeeded + Failed + Skipped = Total]
+  J --> K
+  K --> L[Undo in one click<br/>the ORG-….recovery manifest replays]
+  style I fill:#b45309,color:#fff
+  style L fill:#059669,color:#fff
+```
 
 ```{mermaid}
 flowchart TB
@@ -177,7 +194,7 @@ Three properties hold at every step:
 
 *By Magic Bytes* reads the first 8-16 bytes and matches them against a hardcoded signature
 dictionary — `89 50 4E 47` is a PNG whatever its name says, `25 50 44 46` is a PDF, `49 44 33`
-is an MP3's ID3 tag. ZIP containers refine by extension (a `.docx` lands under Word documents, an `.epub` under EPUB books, a `.jar` under Java archives) and the `.iso` signature — at offset 0x8001, far beyond any head sample — is probed on demand when the extension says `.iso`; a WAVE file scores `RIFF`+`WAVE` and beats the bare `RIFF` of the WebP row. The dictionary carries 37 signatures from the classic formats (PNG, JPEG,
+is an MP3's ID3 tag. ZIP containers refine by extension (a `.docx` lands under Word documents, an `.epub` under EPUB books, a `.jar` under Java archives) and the `.iso` signature — at offset 0x8001, far beyond any head sample — is probed on demand when the extension says `.iso`; a WAVE file scores `RIFF`+`WAVE` and beats the bare `RIFF` of the WebP row. The dictionary carries 58 file signatures (plus 19 ZIP child labels) from the classic formats (PNG, JPEG,
 GIF, BMP, TIFF, WebP, AVIF, PDF, PostScript) through the archive family (ZIP, RAR, 7-Zip, gzip,
 bzip2, XZ, Zstandard, tar), the media family (WAVE, AIFF, FLAC, Ogg, MP3, MP4, Matroska, AVI,
 MPEG), the executables (MZ, ELF, Mach-O, Java class), the databases (SQLite), the design files
@@ -367,6 +384,7 @@ carry, extended to the organized tree:
 | Manifest-first | The `ORG-….recovery` file (the four-block SHA-256 checksum over entries + summary + destination + roots) lands **before the first byte moves** — a crash mid-run always leaves a replayable record. |
 | The IndexedDB backup | The same manifest persists to the `Manifests` store with the `Kind: "Organize"` marker, so the browser-side copy survives the folder. |
 | Verified moves | The browser path uses the native `move()` when the browser offers it, else the checksum-verified streamed copy + delete; the desktop path moves over absolute OS paths through the native bridge with the same conflict policy. |
+| The vanished-source guard | Every source file is probed for existence before its move (the desktop build through the bridge's `pathExists`, the browser through the parent-handle resolution): a file deleted or moved after the analysis is a deliberate skip with the stale-row reason in the manifest entry and the completion toast — never a mid-flight failure. The DRY RUN names the same vanished sources, so the report never promises a move the real run would skip. |
 | Idempotent undo | Replaying the manifest skips an entry whose original path already holds a same-size file ("already restored"), reports a vanished organized copy instead of failing, and walks the entries in reverse order so the deepest paths restore after their parents re-create. |
 | The audit record | Every run writes an `Organize` operation record (counts, bytes, destination) to the IndexedDB history and a log line to the operations log. |
 | The re-run guard | A second organization over an already-organized root never re-moves the destination tree — files inside the destination folder stay put, and the dry run names them. |
@@ -422,5 +440,16 @@ leaves the workbench responsive.
   second tree behind. Use the desktop build, or grant the folder through the File System
   Access API (Chromium), where the in-root moves are writable.
 - **A file inside the destination tree**: never re-moved (no loops).
+- **A file that vanished between the analysis and the run** (deleted or moved by another tool after the plan was built): a deliberate skip — the entry records the stale-row reason ("the source file is no longer in its folder"), the completion toast carries the vanished count, and the undo manifest never replays the missing file. The desktop `move-file` bridge answers the same case as a typed skip, so a vanished file never surfaces as a mid-flight failure.
 - **A scan running over the same roots**: the organizer locks until the scan settles (the
   enumeration would race the same tree).
+
+### The three media techniques
+
+| Technique | The signal | The gate | Detects |
+| --- | --- | --- | --- |
+| Visual Similarity (dHash grid) | The 64-bit difference hash over the 32×32 thumbnail the fingerprint lane decodes | Hamming distance ≤ 6 (the slider) | Near-duplicate photos — re-encodes, resized copies, brightness edits |
+| Audio Fingerprints (spectral hash) | The head sample's byte-flow banding (the Markov/SimHash pair the lane already computes over audio extensions) | Hamming distance ≤ 8 | The same recording at different bitrates/containers, duplicated rips |
+| Video Keyframe Hashing | The head+tail byte-flow cadence (the I-frame spacing a container's stream carries) | Hamming distance ≤ 8 | The same clip re-exported, trimmed variants |
+
+All three are deterministic (the same bytes produce the same fingerprint), run in the same worker lanes, and name their non-participants in the plan notes. The rule set exports and imports as JSON (the Rule Builder's share contract); the organizer's move can strip EXIF/ID3 metadata on the desktop build (the privacy scrub toggle).

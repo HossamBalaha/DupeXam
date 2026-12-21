@@ -3,7 +3,7 @@
 /** The menu bar — the IDE-style chrome: a Radix Menubar with eight icon-bearing menus (every item carries a lucide glyph like the IDE), plus the right quick-actions strip — Hint-wrapped icon buttons (Operations, Recovery, Organize, Log, Command palette, Shortcuts, the bottom panel, the sidebar), the theme dropdown, the Settings button and the live roots/selection chips. The shell owns zero logic. */
 import { PhaseLabel } from "@/components/dupexam/status-footer";
 import * as React from "react";
-import { Activity, ArrowDownUp, Ban, BookOpen, Boxes, Check, CheckSquare, CircleStop, Clock, Coffee, Command, Copy, Download, Eraser, FileDown, FlaskConical, FolderInput, FolderSearch, FolderTree, Github, Grid2x2, History, Images, Info, Keyboard, Layers, LayoutDashboard, LayoutGrid, ListChecks, ListFilter, Map, Menu, Moon, Palette, PanelBottom, PanelLeft, Pause, Play, RotateCcw, Rows2, Ruler, Scale, Settings, Sparkles, Sun, Table2, Target, Trophy, Type, Undo2, UserRound, Wand2, X } from "lucide-react";
+import { Activity, ArrowDownUp, Ban, BookOpen, Boxes, Check, CheckSquare, CircleStop, Clock, Coffee, Command, Copy, Download, Eraser, FileDown, FlaskConical, FolderInput, FolderOpen, FolderSearch, FolderTree, Github, Grid2x2, History, Images, Info, Keyboard, Layers, LayoutDashboard, LayoutGrid, ListChecks, ListFilter, Map, Menu, Moon, Palette, PanelBottom, PanelLeft, Pause, Play, RotateCcw, Rows2, Ruler, Scale, Settings, Sparkles, Sun, Table2, Target, Trophy, Type, Undo2, UserRound, Wand2, X } from "lucide-react";
 import { Menubar, MenubarCheckboxItem, MenubarContent, MenubarItem, MenubarLabel, MenubarMenu, MenubarSeparator, MenubarShortcut, MenubarSub, MenubarSubContent, MenubarSubTrigger, MenubarTrigger, MenuTooltipsProvider } from "@/components/ui/menubar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Hint, HintProvider } from "@/components/dupexam/hint";
@@ -175,7 +175,7 @@ export function DupexamMenuBar() {
               {/* The export results submenu (the eight-format exporter's single menu home — the flat block that used to pad the File menu is gone, so the exporter lives in ONE place beside the selection operations that produce its scope). The submenu and every item inside it disable until a scan produced rows. */}
               <MenubarSub>
                 <MenubarSubTrigger disabled={ide.files.length === 0} title={ide.files.length === 0 ? "Needs a completed scan — run a scan over the granted roots first" : "Exports the selected members when a selection exists, otherwise every row that passes the current filter"}>
-                  <FileDown className="size-4" /> Export results
+                  <FileDown className="size-4" /> {UseMenuString("file.exports")}
                 </MenubarSubTrigger>
                 <MenubarSubContent>
                   {EXPORTS.map((format) => (
@@ -183,8 +183,30 @@ export function DupexamMenuBar() {
                       <FileDown className="size-4" /> Export {format.toUpperCase()}…
                     </MenubarItem>
                   ))}
+                  <MenubarSeparator />
+                  {/* The standalone HTML report (self-contained — the data rides inline; opens in any browser with no app and no network). */}
+                  <MenubarItem onSelect={() => ide.ExportHtmlReport()} disabled={ide.files.length === 0} title="A standalone interactive HTML report — open it in any browser, offline: the findings, the fold-out member lists and a path filter, all inline">
+                    <FileDown className="size-4" /> HTML report…
+                  </MenubarItem>
+                  {/* The SQLite export (the .sql companion + the .sqlite container). */}
+                  <MenubarItem onSelect={() => ide.ExportSqliteBundle()} disabled={ide.files.length === 0} title="The scan metadata as SQL — a .sql file (CREATE TABLE + INSERT for every file, group and root — executes in any SQL client) and the .sqlite container the DB Browser opens">
+                    <FileDown className="size-4" /> SQLite export…
+                  </MenubarItem>
                 </MenubarSubContent>
               </MenubarSub>
+              <MenubarSeparator />
+              {/* The session snapshot pair (the .dupexam-session export + the loader — the findings, filters and marks reviewable on another machine without re-scanning). */}
+              <MenubarItem onSelect={() => ide.ExportSessionSnapshot()} disabled={ide.files.length === 0} title="The scan state, the filters and the selections as a .dupexam-session file — load it on any machine to review the findings without re-scanning">
+                <FileDown className="size-4" /> Save session snapshot…
+              </MenubarItem>
+              <MenubarItem onSelect={() => ide.ImportSessionSnapshot()} title="Load a .dupexam-session file — the findings, the filters and the marks restore onto this boot as a review copy (dispositions stay disabled until the roots are re-granted)">
+                <FolderOpen className="size-4" /> Load session snapshot…
+              </MenubarItem>
+              <MenubarSeparator />
+              {/* The signed audit export (the compliance contract — the operations history with a cryptographic signature). */}
+              <MenubarItem onSelect={() => ide.ExportSignedAudit()} disabled={ide.operations.length === 0} title={ide.operations.length === 0 ? "The operation history is empty — a signed audit of nothing is not a document" : "The operation history as a signed JSON document — the SHA-256 digest and the ECDSA P-256 signature ride inside; any verifier checks it offline"}>
+                <FileDown className="size-4" /> Signed audit export…
+              </MenubarItem>
               <MenubarSeparator />
               <MenubarItem onSelect={() => ide.ResetFilter()} disabled={ide.files.length === 0} title={ide.files.length === 0 ? "Needs a completed scan — there is nothing to filter yet" : "Resets the whole filter state — the query, the size band, the score floor, the extension and the root (the old item only cleared the query text while its label promised the whole filter)"}>
                 <Eraser className="size-4" /> {UseMenuString("edit.clearFilter")}
@@ -356,7 +378,7 @@ export function DupexamMenuBar() {
               Organize
             </MenubarTrigger>
             <MenubarContent align="start">
-              <MenubarItem onSelect={() => ide.OpenOrganizer()} title="The Smart Organizer tab — fourteen deterministic techniques (type, date, content and pattern clustering) in one picker, each one auto-explaining how it works, what it detects and what the output is; the analysis opens the cluster preview so you see what lands together before anything moves. No granted root needed to open: the tab carries its own grant guidance">
+              <MenubarItem onSelect={() => ide.OpenOrganizer()} title="The Smart Organizer tab — eighteen deterministic techniques (type, date, content and pattern clustering) in one picker, each one auto-explaining how it works, what it detects and what the output is; the analysis opens the cluster preview so you see what lands together before anything moves. No granted root needed to open: the tab carries its own grant guidance">
                 <Boxes className="size-4" /> The Smart Organizer…
                 <MenubarShortcut>Ctrl+3</MenubarShortcut>
               </MenubarItem>
@@ -400,7 +422,7 @@ export function DupexamMenuBar() {
               Help
             </MenubarTrigger>
             <MenubarContent align="start">
-              <MenubarLabel className="text-[10px] uppercase tracking-wide">Getting started</MenubarLabel>
+              <MenubarLabel className="text-[10px] uppercase tracking-wide">{UseMenuString("help.gettingStarted")}</MenubarLabel>
               <MenubarItem onSelect={() => ide.OpenAppWizard()}>
                 <Wand2 className="size-4" /> {UseMenuString("help.wizard")}
               </MenubarItem>

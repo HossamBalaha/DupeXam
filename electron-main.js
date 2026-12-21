@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
-const {app, BrowserWindow, dialog, ipcMain, nativeTheme, screen: screenModule, shell} = require("electron");
+const { clipboard,app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, screen: screenModule, shell} = require("electron");
 const PathModule = require("node:path");
 const FileSystemModule = require("node:fs");
+const CryptoModule = require("node:crypto");
 const NetModule = require("node:net");
 
 /* ── PORT SELECTION — default 3458 (the web app's own port), auto-incrementing
@@ -212,10 +213,18 @@ function ParseDupexamDeepLink(rawUrl) {
   // Normalize through the URL parser (the raw dupexam:// form keeps the command in the HOST field — the old https://dupexam.invalid/ rewrite put it in the PATHNAME while the reader still read the hostname, so every valid link was refused as malformed).
   try {
     const parsed = new URL(rawUrl);
-    // The command the link asks for ("open" the workbench, "tour" the guided tour walk).
+    // The command the link asks for ("open" the workbench, "tour" the guided tour walk, "scan" a folder path the query names).
     const command = (parsed.hostname || "open").toLowerCase();
-    if (command !== "open" && command !== "tour") {
+    if (command !== "open" && command !== "tour" && command !== "scan") {
       return null;
+    }
+    // The scan target (dupexam://scan?path=C%3A%5CUsers%5Cme — an absolute folder path; the automation script and the browser extension both feed it).
+    if (command === "scan") {
+      const target = parsed.searchParams.get("path") ?? "";
+      if (typeof target !== "string" || target.length === 0) {
+        return null;
+      }
+      return { command, path: target };
     }
     return { command };
   } catch {
@@ -225,7 +234,13 @@ function ParseDupexamDeepLink(rawUrl) {
 
 /** The human description of one parsed link (the confirmation dialog's detail line). */
 function DescribeDupexamDeepLink(link) {
-  return link.command === "tour" ? "Start the guided tour in the workbench" : "Open the DupeXam workbench";
+  if (link.command === "tour") {
+    return "Start the guided tour in the workbench";
+  }
+  if (link.command === "scan") {
+    return `Open the workbench pointed at the folder to scan: ${link.path}`;
+  }
+  return "Open the DupeXam workbench";
 }
 
 /** Ask the user before a link opens the app (a custom-protocol link can be clicked anywhere — the explicit gate is the honest contract). */
@@ -253,8 +268,8 @@ async function ConfirmDeepLink(link) {
 
 /** Deliver one confirmed link: a NAVIGATION to the local workbench route the link names (the app serves no preload-free IPC bridge — the workbench's own query handling does the rest). */
 function DeliverDeepLink(link) {
-  // The workbench route the command names ("tour" rides the ?tour=1 deep link the workbench already understands).
-  const target = link.command === "tour" ? `http://127.0.0.1:${portNumber}/ide/?tour=1` : `http://127.0.0.1:${portNumber}/ide/`;
+  // The workbench route the command names ("tour" rides the ?tour=1 deep link; "scan" rides the ?scan=<encoded path> the workbench reads to stage the root offer).
+  const target = link.command === "tour" ? `http://127.0.0.1:${portNumber}/ide/?tour=1` : link.command === "scan" ? `http://127.0.0.1:${portNumber}/ide/?scan=${encodeURIComponent(link.path)}` : `http://127.0.0.1:${portNumber}/ide/`;
   // The MAIN window owns the link (the MainWindowForUi semantics skip the splash — the old getAllWindows fallback delivered cold-start links to the SPLASH, which was destroyed ~320 ms later, and its .loadURL could never fire on a destroyed window).
   const win = MainWindowForUi();
   if (win) {
@@ -390,6 +405,31 @@ function IsAllowedSender(event) {
   return senderOrigin === `http://127.0.0.1:${portNumber}` || senderOrigin === `http://localhost:${portNumber}`;
 }
 
+/* ── THE NATIVE-BRIDGE RATE LIMITER — the move/delete/trash bridges answer a
+ * bounded call budget (MAX_NATIVE_CALLS_PER_SECOND, sliding window): a runaway
+ * UI loop, a duplicated gesture storm or a scripting mistake can otherwise
+ * hammer the OS file system with hundreds of back-to-back rename/unlink calls
+ * per second — melting sync clients and confusing antivirus watchers. The
+ * limiter applies ONLY to the mutating channels (move-file, delete-file,
+ * trash-file); reads and stat probes stay unthrottled. An over-budget call
+ * answers the SAME typed refusal shape the bridges already return ({Ok:false,
+ * Reason:"rate limited"}) so the executor settles it as a named failure, never
+ * a hang. The window holds [timestampMs] entries and sweeps lazily — no timers. */
+const MAX_NATIVE_CALLS_PER_SECOND = 64;
+const nativeCallTimestamps = [];
+function NativeBridgeRateLimited() {
+  const now = Date.now();
+  while (nativeCallTimestamps.length > 0 && now - nativeCallTimestamps[0] > 1000) {
+    nativeCallTimestamps.shift();
+  }
+  if (nativeCallTimestamps.length >= MAX_NATIVE_CALLS_PER_SECOND) {
+    console.warn(`[DupeXam] the native-bridge rate limit engaged (${MAX_NATIVE_CALLS_PER_SECOND}/s) — a runaway call loop is being refused.`);
+    return true;
+  }
+  nativeCallTimestamps.push(now);
+  return false;
+}
+
 /* ── THE OS-TRASH BRIDGE — the renderer calls window.dupexamDesktop.trashFile(path)
  * through the preload's contextBridge; the main process routes it to the platform
  * trash (Finder/Explorer/Trash). The browser app without the bridge falls back to
@@ -405,6 +445,10 @@ ipcMain.handle("dupexam:trash-file", async (event, rawPath) => {
   // The path gate (an absolute, real file path only — no empty string, no URL, no traversal games).
   if (typeof path !== "string" || path.length === 0 || PathModule.isAbsolute(path) === false) {
     console.warn("[DupeXam] the OS trash bridge rejected a non-absolute path.");
+    return false;
+  }
+  // The rate-limit gate (the mutating channels carry the bounded call budget).
+  if (NativeBridgeRateLimited()) {
     return false;
   }
   try {
@@ -518,8 +562,14 @@ ipcMain.handle("dupexam:move-file", async (event, rawSrcPath, rawDestRootPath, r
     console.warn("[DupeXam] the move-file bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
     return {Ok: false, Reason: "rejected sender"};
   }
-  // The path gates (a real absolute source; the destination root must exist).
-  if (!NativeFsPathGate(srcPath, true) || !NativeFsPathGate(destRootPath, true)) {
+  // The path gates (a real absolute source; the destination root must exist). A VANISHED source is a named skip, never a bare refusal — the organizer's stale-row contract (the file was deleted or moved after the plan; the caller records the skip, the toast names it).
+  if (typeof srcPath !== "string" || srcPath.length === 0 || PathModule.isAbsolute(srcPath) === false) {
+    return {Ok: false, Reason: "the move needs an existing absolute source and destination folder"};
+  }
+  if (!FileSystemModule.existsSync(srcPath)) {
+    return {Ok: false, Reason: "the source file is no longer on disk (it was deleted or moved after the plan was built)", Skipped: true};
+  }
+  if (!NativeFsPathGate(destRootPath, true)) {
     return {Ok: false, Reason: "the move needs an existing absolute source and destination folder"};
   }
   // The sanitized relative name (no traversal — the name joins under the destination root only).
@@ -528,6 +578,10 @@ ipcMain.handle("dupexam:move-file", async (event, rawSrcPath, rawDestRootPath, r
     return {Ok: false, Reason: "the destination name was rejected"};
   }
   const finalPath = PathModule.join(destRootPath, cleanRel);
+  // The rate-limit gate (the mutating channels carry the bounded call budget — a runaway loop is refused as a named failure, never a filesystem hammering).
+  if (NativeBridgeRateLimited()) {
+    return {Ok: false, Reason: "rate limited — too many native file operations per second; slow down or batch smaller"};
+  }
   try {
     // The conflict resolution under the requested policy (the renderer-side suffix/skip/overwrite contract).
     let target = finalPath;
@@ -572,6 +626,13 @@ ipcMain.handle("dupexam:move-file", async (event, rawSrcPath, rawDestRootPath, r
           readable.pipe(writable);
         });
       } catch (streamError) {
+        // Tear the streams down first — a leaked source fd blocks later operations on the file (Windows especially).
+        try {
+          readable.destroy();
+          writable.destroy();
+        } catch {
+          // The stream teardown is best-effort — the original error is the one that matters.
+        }
         // Remove the partial target, then surface the reason.
         try {
           FileSystemModule.rmSync(target, {force: true});
@@ -607,9 +668,16 @@ ipcMain.handle("dupexam:delete-file", async (event, rawPath) => {
     console.warn("[DupeXam] the delete-file bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
     return {Ok: false, Reason: "rejected sender"};
   }
-  // The path gate (a real absolute file only).
-  if (!NativeFsPathGate(targetPath, true)) {
+  // The path gate (a real absolute file only). A vanished target is a named skip, never a bare refusal (the delete loop's stale-row contract).
+  if (typeof targetPath !== "string" || targetPath.length === 0 || PathModule.isAbsolute(targetPath) === false) {
     return {Ok: false, Reason: "the delete needs an existing absolute path"};
+  }
+  if (!FileSystemModule.existsSync(targetPath)) {
+    return {Ok: false, Reason: "the file is already gone from disk (the results row was stale)", Skipped: true};
+  }
+  // The rate-limit gate (the mutating channels carry the bounded call budget).
+  if (NativeBridgeRateLimited()) {
+    return {Ok: false, Reason: "rate limited — too many native file operations per second; slow down or batch smaller"};
   }
   try {
     FileSystemModule.rmSync(targetPath, {force: false});
@@ -753,6 +821,375 @@ ipcMain.handle("dupexam:file-times", async (event, rawPath) => {
   }
 });
 
+
+/* ── THE LINK-INFO BRIDGE (the hard-link / symlink detector) — the renderer calls
+ * window.dupexamDesktop.linkInfo(path); the main process answers whether the
+ * path is a SYMBOLIC LINK (lstat's isSymbolicLink) and whether it is a HARD
+ * LINK to other data (stat's nlink > 1 — the inode has more than one name on
+ * disk). The scan flags such files: two granted roots that alias the same
+ * inode are NOT duplicates (the bytes exist once on the disk), and "deduping"
+ * them would remove a link and reclaim NOTHING. The browser build (no bridge)
+ * simply gets no link information — the plain-browser scans answer {Ok:false}
+ * and the engine treats them as ordinary files (the platform's own limit). */
+ipcMain.handle("dupexam:link-info", async (event, rawPath) => {
+  // The normalized path (the same mixed-separator fold every bridge carries).
+  const targetPath = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
+  // The sender gate (the exact-origin contract).
+  if (!IsAllowedSender(event)) {
+    console.warn("[DupeXam] the link-info bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
+    return {Ok: false};
+  }
+  if (typeof targetPath !== "string" || targetPath.length === 0 || PathModule.isAbsolute(targetPath) === false) {
+    return {Ok: false};
+  }
+  try {
+    // The lstat (answers the symlink question without following the link).
+    const lstat = FileSystemModule.lstatSync(targetPath);
+    if (lstat.isSymbolicLink()) {
+      let target = "";
+      try {
+        target = FileSystemModule.realpathSync(targetPath);
+      } catch {
+        target = "";
+      }
+      return {Ok: true, IsSymlink: true, IsHardLink: false, LinkCount: 1, Target: target};
+    }
+    // The stat (answers the hard-link question through the inode's link count).
+    const stat = FileSystemModule.statSync(targetPath);
+    return {Ok: true, IsSymlink: false, IsHardLink: stat.nlink > 1, LinkCount: stat.nlink, Target: ""};
+  } catch {
+    return {Ok: false};
+  }
+});
+
+/* ── THE METADATA-STRIP BRIDGE (privacy scrubbing) — the renderer calls
+ * window.dupexamDesktop.stripMetadata(path) through the preload's contextBridge;
+ * the main process rewrites the file's header region in place: a JPEG's APPn/COM
+ * metadata segments and an MP3's ID3v2 tag block are zeroed (the pixel and audio
+ * payloads stay byte-identical — this strips the identifying fields, it never
+ * re-encodes content). Returns {Ok, BytesStripped}. */
+ipcMain.handle("dupexam:strip-metadata", async (event, rawPath) => {
+  // The normalized path (the same mixed-separator fold every bridge carries).
+  const targetPath = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
+  // The sender gate (the exact-origin contract).
+  if (!IsAllowedSender(event)) {
+    return {Ok: false, BytesStripped: 0};
+  }
+  if (typeof targetPath !== "string" || targetPath.length === 0 || PathModule.isAbsolute(targetPath) === false) {
+    return {Ok: false, BytesStripped: 0};
+  }
+  try {
+    // The file descriptor + the head window (the strip decisions read the first 64 KiB).
+    const fd = FileSystemModule.openSync(targetPath, "r+");
+    try {
+      const head = Buffer.alloc(Math.min(65536, FileSystemModule.fstatSync(fd).size));
+      FileSystemModule.readSync(fd, head, 0, head.length, 0);
+      let stripped = 0;
+      // The JPEG APP-segment walk (FF D8 FF starts the scan; every APPn/COM segment the marker walk names is zeroed; the scan stops at SOS/DA).
+      if (head.length > 4 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) {
+        let cursor = 2;
+        while (cursor + 4 <= head.length) {
+          if (head[cursor] !== 0xff) {
+            break;
+          }
+          const marker = head[cursor + 1];
+          const segmentLength = head.readUInt16BE(cursor + 2);
+          // The start-of-scan and the entropy-coded tail markers end the walk.
+          if (marker === 0xda || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+            break;
+          }
+          // The metadata segments: APP0 carries JFIF, APP1 carries EXIF/XMP, APP2+ carry ICC/profiles, COM carries free text. Only APP1/APP2+ and COM are stripped (APP0 JFIF is structural); the length field must be sane (>= 2 and inside the head window) — a corrupt length ends the walk instead of scribbling.
+          if ((marker >= 0xe1 && marker <= 0xef) || marker === 0xfe) {
+            if (segmentLength >= 2 && cursor + 2 + segmentLength <= head.length) {
+              FileSystemModule.writeSync(fd, Buffer.alloc(segmentLength + 2, 0), 0, segmentLength + 2, cursor);
+              stripped += segmentLength + 2;
+            }
+          }
+          cursor += 2 + segmentLength;
+        }
+      }
+      // The ID3v2 strip (a leading "ID3" tag; the 10-byte header's size is the syncsafe integer).
+      if (head.length > 10 && head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) {
+        const tagSize = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) | ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+        const total = 10 + tagSize;
+        if (total > 10 && total <= head.length) {
+          FileSystemModule.writeSync(fd, Buffer.alloc(total, 0), 0, total, 0);
+          stripped += total;
+        }
+      }
+      return {Ok: true, BytesStripped: stripped};
+    } finally {
+      FileSystemModule.closeSync(fd);
+    }
+  } catch (error) {
+    console.warn("[DupeXam] the metadata-strip bridge failed:", error && error.message);
+    return {Ok: false, BytesStripped: 0};
+  }
+});
+
+/* ── THE SECURE-ERASE BRIDGE (the shred disposition) — the renderer calls
+ * window.dupexamDesktop.secureErase(path); the main process overwrites the file's
+ * bytes with crypto-random data across two passes, then unlinks it, so the content
+ * is not recoverable from the freed blocks by casual forensic tooling. */
+ipcMain.handle("dupexam:secure-erase", async (event, rawPath) => {
+  // The normalized path.
+  const targetPath = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
+  // The sender gate.
+  if (!IsAllowedSender(event)) {
+    return {Ok: false, Reason: "the sender was rejected"};
+  }
+  if (typeof targetPath !== "string" || targetPath.length === 0 || PathModule.isAbsolute(targetPath) === false) {
+    return {Ok: false, Reason: "the path was not an absolute file path"};
+  }
+  try {
+    // The size gate (the stat first — a vanished file is an honest failure).
+    const size = FileSystemModule.statSync(targetPath).size;
+    // The two random passes (4 MiB chunks — a multi-GB shred never materializes one full-length buffer).
+    const fd = FileSystemModule.openSync(targetPath, "r+");
+    try {
+      const chunk = 4 * 1024 * 1024;
+      for (let pass = 0; pass < 2; pass += 1) {
+        for (let offset = 0; offset < size; offset += chunk) {
+          const length = Math.min(chunk, size - offset);
+          FileSystemModule.writeSync(fd, CryptoModule.randomBytes(length), 0, length, offset);
+        }
+      }
+      // The metadata wash (truncate to zero — the directory entry's recorded length stops naming the old size).
+      FileSystemModule.ftruncateSync(fd, 0);
+    } finally {
+      FileSystemModule.closeSync(fd);
+    }
+    FileSystemModule.unlinkSync(targetPath);
+    return {Ok: true};
+  } catch (error) {
+    return {Ok: false, Reason: String(error && error.message ? error.message : error)};
+  }
+});
+
+/* ── THE DRIVE-INFO BRIDGE (the SSD/HDD/network auto-tuning) — the renderer calls
+ * window.dupexamDesktop.driveInfo(path); the main process classifies the volume a
+ * path sits on (Windows drive letter / UNC share => network; POSIX mount under
+ * /mnt, /media, or a cifs/nfs/sshfs type => network; otherwise the rotational flag
+ * decides HDD vs SSD). Returns {Ok, Kind, Rotational, Label}. */
+ipcMain.handle("dupexam:drive-info", async (event, rawPath) => {
+  // The sender gate.
+  if (!IsAllowedSender(event)) {
+    return {Ok: false, Kind: "unknown"};
+  }
+  const targetPath = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : "";
+  if (!targetPath || PathModule.isAbsolute(targetPath) === false) {
+    return {Ok: false, Kind: "unknown"};
+  }
+  try {
+    // The Windows/UNC network share probe (a "\\\\name\\share" or a drive-letter map the OS reports).
+    if (/^\\\\[^\\]+\\/.test(targetPath) || /^\/\/\//.test(targetPath)) {
+      return {Ok: true, Kind: "network", Rotational: null, Label: "network share"};
+    }
+    // The POSIX mount table probe (cifs/nfs/sshfs/smb mounts and the /mnt, /media roots read as network).
+    try {
+      const mounts = FileSystemModule.readFileSync("/proc/self/mounts", "utf8");
+      const prefix = targetPath.split("/").slice(0, 3).join("/");
+      for (const line of mounts.split("\n")) {
+        const mountPoint = line.split(" ")[1];
+        if (mountPoint && (mountPoint === prefix || (mountPoint.length > 1 && prefix.startsWith(mountPoint + "/")))) {
+          const type = line.split(" ")[2] || "";
+          if (/cifs|nfs|sshfs|smb|webdav/i.test(type)) {
+            return {Ok: true, Kind: "network", Rotational: null, Label: type};
+          }
+        }
+      }
+    } catch {
+      // No /proc mount table (a non-Linux shell) — the rotational probe below still runs.
+    }
+    // The rotational probe (the SysFS/udev queue flag; true = a spinning disk).
+    try {
+      // Resolve the device backing the path's deepest mount and read its queue/rotational flag.
+      const mounts = FileSystemModule.readFileSync("/proc/self/mounts", "utf8");
+      let best = "";
+      for (const line of mounts.split("\n")) {
+        const mountPoint = line.split(" ")[1];
+        if (mountPoint && targetPath.startsWith(mountPoint) && mountPoint.length > best.length) {
+          best = mountPoint;
+        }
+      }
+      if (best) {
+        const source = mounts.split("\n").find((line) => line.split(" ")[1] === best)?.split(" ")[0] ?? "";
+        const device = source.split("/").pop();
+        const rotational = FileSystemModule.readFileSync(`/sys/class/block/${device.replace(/\d+$/, "")}/queue/rotational`, "utf8").trim();
+        return {Ok: true, Kind: rotational === "1" ? "hdd" : "ssd", Rotational: rotational === "1", Label: device};
+      }
+    } catch {
+      // The sysfs probe missed (a non-Linux shell or a virtual device) — unknown, the app tunes by its own throughput governor anyway.
+    }
+    return {Ok: true, Kind: "unknown", Rotational: null, Label: ""};
+  } catch {
+    return {Ok: false, Kind: "unknown"};
+  }
+});
+
+/* ── THE POWER-STATE BRIDGE (the battery-saver throttle) — the renderer calls
+ * window.dupexamDesktop.powerState(); the main process reads the OS battery state
+ * (Windows AC status / Linux /sys/class/power_supply / macOS pmset when present).
+ * Returns {Ok, OnBattery, ChargePercent}. */
+ipcMain.handle("dupexam:power-state", async (event) => {
+  // The sender gate.
+  if (!IsAllowedSender(event)) {
+    return {Ok: false, OnBattery: false, ChargePercent: null};
+  }
+  try {
+    // The Linux supply walk (the first battery the sysfs exposes).
+    if (process.platform === "linux") {
+      try {
+        const supplies = FileSystemModule.readdirSync("/sys/class/power_supply");
+        for (const name of supplies) {
+          const type = FileSystemModule.readFileSync(`/sys/class/power_supply/${name}/type`, "utf8").trim();
+          if (type !== "Battery") {
+            continue;
+          }
+          const status = FileSystemModule.readFileSync(`/sys/class/power_supply/${name}/status`, "utf8").trim();
+          const chargeNow = Number(FileSystemModule.readFileSync(`/sys/class/power_supply/${name}/charge_now`, "utf8").trim());
+          const chargeFull = Number(FileSystemModule.readFileSync(`/sys/class/power_supply/${name}/charge_full`, "utf8").trim());
+          const percent = Number.isFinite(chargeNow) && Number.isFinite(chargeFull) && chargeFull > 0 ? Math.round(100 * chargeNow / chargeFull) : null;
+          return {Ok: true, OnBattery: status !== "Charging" && status !== "Full", ChargePercent: percent};
+        }
+      } catch {
+        // No battery (a desktop machine) — not on battery, the throttle never engages.
+      }
+      return {Ok: true, OnBattery: false, ChargePercent: null};
+    }
+    // The Windows AC status (the WM_POWERBRODCAST-independent file probe).
+    if (process.platform === "win32") {
+      const status = require("node:child_process").execFileSync("powershell.exe", ["-NoProfile", "-Command", "(Get-CimInstance Win32_Battery).BatteryStatus; [Console]::Write((Get-CimInstance Win32_Battery).EstimatedChargeRemaining)"], {encoding: "utf8"}).trim();
+      const lines = status.split(/\r?\n/).filter(Boolean);
+      const batteryStatus = lines.length > 0 ? Number(lines[0]) : 0;
+      const percent = lines.length > 1 ? Number(lines[1]) : null;
+      // 2 = on AC power, 1 = discharging, 0/no battery = a desktop.
+      return {Ok: true, OnBattery: batteryStatus === 1, ChargePercent: Number.isFinite(percent) ? percent : null};
+    }
+    // The macOS battery (pmset).
+    if (process.platform === "darwin") {
+      const raw = require("node:child_process").execFileSync("pmset", ["-g", "batt"], {encoding: "utf8"});
+      const percent = Number((raw.match(/(\d+)%/) || [])[1] ?? NaN);
+      const charging = /charged|charging|AC Power/i.test(raw);
+      return {Ok: true, OnBattery: !charging, ChargePercent: Number.isFinite(percent) ? percent : null};
+    }
+    return {Ok: true, OnBattery: false, ChargePercent: null};
+  } catch {
+    return {Ok: false, OnBattery: false, ChargePercent: null};
+  }
+});
+
+/* ── THE MMAP-VERIFY BRIDGE (the multi-GB byte verification) — the renderer calls
+ * window.dupexamDesktop.mmapVerify(pathA, pathB); the main process maps both files
+ * read-only through fs.read over 8 MiB windows (the honest mmap substitute: Node's
+ * fs keeps no portable mmap, so the windowed compare keeps the RAM bound at two
+ * 8 MiB buffers regardless of the files' size) and compares every window. Returns
+ * {Ok, Identical}. */
+ipcMain.handle("dupexam:mmap-verify", async (event, rawPathA, rawPathB) => {
+  // The sender gate.
+  if (!IsAllowedSender(event)) {
+    return {Ok: false, Identical: false};
+  }
+  const pathA = typeof rawPathA === "string" ? PathModule.normalize(rawPathA) : "";
+  const pathB = typeof rawPathB === "string" ? PathModule.normalize(rawPathB) : "";
+  if (!pathA || !pathB || !PathModule.isAbsolute(pathA) || !PathModule.isAbsolute(pathB)) {
+    return {Ok: false, Identical: false};
+  }
+  try {
+    const sizeA = FileSystemModule.statSync(pathA).size;
+    const sizeB = FileSystemModule.statSync(pathB).size;
+    // The size short-circuit (the same contract the in-page verify carries).
+    if (sizeA !== sizeB) {
+      return {Ok: true, Identical: false};
+    }
+    const window = 8 * 1024 * 1024;
+    const fdA = FileSystemModule.openSync(pathA, "r");
+    const fdB = FileSystemModule.openSync(pathB, "r");
+    try {
+      const bufA = Buffer.alloc(window);
+      const bufB = Buffer.alloc(window);
+      for (let offset = 0; offset < sizeA; offset += window) {
+        const readA = FileSystemModule.readSync(fdA, bufA, 0, Math.min(window, sizeA - offset), offset);
+        const readB = FileSystemModule.readSync(fdB, bufB, 0, Math.min(window, sizeA - offset), offset);
+        if (readA !== readB || bufA.compare(bufB, 0, readA, 0, readB) !== 0) {
+          return {Ok: true, Identical: false};
+        }
+      }
+      return {Ok: true, Identical: true};
+    } finally {
+      FileSystemModule.closeSync(fdA);
+      FileSystemModule.closeSync(fdB);
+    }
+  } catch (error) {
+    console.warn("[DupeXam] the mmap-verify bridge failed:", error && error.message);
+    return {Ok: false, Identical: false};
+  }
+});
+
+/* ── THE WEBHOOK BRIDGE (the home-lab integration) — the renderer calls
+ * window.dupexamDesktop.postWebhook(url, body); the main process POSTs the JSON
+ * body to the URL ONLY when it names the loopback (127.0.0.1 or localhost) — a
+ * remote endpoint is refused, so a scan summary can never leak to the internet
+ * through this bridge. Returns {Ok, Status, Reason}. */
+ipcMain.handle("dupexam:post-webhook", async (event, rawUrl, body) => {
+  // The sender gate.
+  if (!IsAllowedSender(event)) {
+    return {Ok: false, Status: 0, Reason: "the sender was rejected"};
+  }
+  // The loopback-only contract (the URL must parse and name the local host).
+  let parsed;
+  try {
+    parsed = new URL(typeof rawUrl === "string" ? rawUrl : "");
+  } catch {
+    return {Ok: false, Status: 0, Reason: "the URL does not parse"};
+  }
+  if (parsed.protocol !== "http:" || (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost" && parsed.hostname !== "[::1]")) {
+    return {Ok: false, Status: 0, Reason: "only loopback http endpoints are accepted (127.0.0.1 / localhost / [::1])"};
+  }
+  try {
+    const response = await fetch(parsed.toString(), {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body ?? {}),
+      signal: AbortSignal.timeout(5000),
+    });
+    return {Ok: response.ok, Status: response.status, Reason: response.ok ? "" : `the endpoint answered ${response.status}`};
+  } catch (error) {
+    return {Ok: false, Status: 0, Reason: String(error && error.message ? error.message : error)};
+  }
+});
+
+/* ── THE APPEND-MANIFEST-LINE BRIDGE (the crash-resilient incremental manifest)
+ * — the renderer calls window.dupexamDesktop.appendManifestLine(dirPath, fileName, line)
+ * after EVERY completed move; the main process appends the line and fsyncs, so a
+ * crash mid-batch leaves the manifest naming every move that already happened.
+ * Returns {Ok}. */
+ipcMain.handle("dupexam:append-manifest-line", async (event, rawDirPath, rawFileName, line) => {
+  // The sender gate.
+  if (!IsAllowedSender(event)) {
+    return {Ok: false};
+  }
+  const dirPath = typeof rawDirPath === "string" && rawDirPath.length > 0 ? PathModule.normalize(rawDirPath) : "";
+  const fileName = typeof rawFileName === "string" && /^[^\\/]+$/.test(rawFileName) ? rawFileName : "";
+  if (!dirPath || !fileName || PathModule.isAbsolute(dirPath) === false || typeof line !== "string") {
+    return {Ok: false};
+  }
+  try {
+    // The append + the durability sync (the fsync carries the line past an OS crash too).
+    const fd = FileSystemModule.openSync(PathModule.join(dirPath, fileName), "a");
+    try {
+      FileSystemModule.writeSync(fd, line.endsWith("\n") ? line : line + "\n");
+      FileSystemModule.fsyncSync(fd);
+    } finally {
+      FileSystemModule.closeSync(fd);
+    }
+    return {Ok: true};
+  } catch (error) {
+    console.warn("[DupeXam] the manifest-append bridge failed:", error && error.message);
+    return {Ok: false};
+  }
+});
+
 /* ── THE DESKTOP-CONFIG BRIDGE — the renderer calls window.dupexamDesktop
  * .getDesktopConfig() / .setDesktopConfig(patch) through the preload's
  * contextBridge; the main process reads dupexam-desktop.json (the same
@@ -771,6 +1208,10 @@ ipcMain.handle("dupexam:get-desktop-config", (event) => {
     Config: {
       Port: read && Number.isInteger(Number(read.Config.port)) && Number(read.Config.port) >= 1024 && Number(read.Config.port) <= 65535 ? Number(read.Config.port) : DEFAULT_PORT_NUMBER,
       UpdateChannel: read && read.Config.updateChannel === "beta" ? "beta" : "stable",
+      WatchdogEnabled: read ? read.Config.watchdogEnabled === true : false,
+      WatchdogSilent: read ? read.Config.watchdogSilent === true : false,
+      WatchdogFolders: read && Array.isArray(read.Config.watchdogFolders) ? read.Config.watchdogFolders.filter((entry) => typeof entry === "string") : [],
+      BatterySaver: read ? read.Config.batterySaver === true : false,
       GpuDisabled: read ? read.Config.gpuDisabled === true : false,
       AngleBackend: read && typeof read.Config.angleBackend === "string" ? read.Config.angleBackend : "",
       Source: read ? read.Source : "",
@@ -812,6 +1253,18 @@ ipcMain.handle("dupexam:set-desktop-config", (event, patch) => {
       return {Ok: false, Message: "the ANGLE backend must be one of gl, d3d11, vulkan, swiftshader or the default"};
     }
     merged.angleBackend = patch.AngleBackend;
+  }
+  if ("WatchdogEnabled" in patch) {
+    merged.watchdogEnabled = patch.WatchdogEnabled === true;
+  }
+  if ("WatchdogSilent" in patch) {
+    merged.watchdogSilent = patch.WatchdogSilent === true;
+  }
+  if ("WatchdogFolders" in patch) {
+    merged.watchdogFolders = Array.isArray(patch.WatchdogFolders) ? patch.WatchdogFolders.filter((entry) => typeof entry === "string") : [];
+  }
+  if ("BatterySaver" in patch) {
+    merged.batterySaver = patch.BatterySaver === true;
   }
   // The write to the USER-DATA copy (writable without elevation; applied at the next launch).
   const target = PathModule.join(app.getPath("userData"), DESKTOP_CONFIG_NAME);
@@ -1138,6 +1591,8 @@ function PrepareAndStartServer() {
   }
 }
 
+let WaitForServerSettled = false;
+
 // Wait for the Next.js server to be ready to accept network connections — DEADLINE-BOUNDED: when the server module failed to boot (the require above catches and only logs), the app sat on the splash "Waiting for the local server…" indefinitely. After SERVER_WAIT_LIMIT_MS with zero successful contact, a fatal-startup dialog says so and the app quits instead of spinning forever.
 function WaitForServer(callback, startedAt = Date.now()) {
   // Log the initiation of the server readiness check.
@@ -1146,6 +1601,9 @@ function WaitForServer(callback, startedAt = Date.now()) {
   const client = NetModule.connect({port: portNumber, host: "127.0.0.1"}, () => {
     // Terminate the test connection upon successful contact.
     client.end();
+    // The once-guard arms ONLY here, on success (arming it on entry starved the 250 ms retry — a port still closed at the first probe then retried into the guard and hung the splash forever). The read below makes the variable a used guard, not a dead assignment: a late error event on this ended socket must not re-arm the retry and invoke the callback twice.
+    if (WaitForServerSettled) { return; }
+    WaitForServerSettled = true;
     // Log the successful verification of server readiness.
     LogMessage("Server is ready. Invoking callback.");
     // Execute the provided callback function to proceed with window creation.
@@ -1588,6 +2046,46 @@ app.whenReady().then(async () => {
           }
         }},
         {type: "separator"},
+        // The quick-scan pair (the tray's whole point on a headless dock): the clipboard path scan reads the OS clipboard for a folder path and opens the workbench pointed at it; the Downloads scan opens the workbench pointed at the user's Downloads folder. Both ride the SAME deep-link route (the ?scan= staging contract — the grant stays the user's click).
+        {label: "Scan the clipboard path…", click: () => {
+          const win = MainWindowForUi();
+          if (!win) {
+            return;
+          }
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+          try {
+            const clipboardText = String(clipboard.readText() || "").trim();
+            const normalized = clipboardText.replace(/\r?\n/g, "");
+            const looksLikePath = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(normalized) && FileSystemModule.existsSync(normalized) && FileSystemModule.statSync(normalized).isDirectory();
+            const target = looksLikePath ? normalized : "";
+            const url = `http://127.0.0.1:${portNumber}/ide/${target ? `?scan=${encodeURIComponent(target)}` : ""}`;
+            win.loadURL(url).catch(() => undefined);
+            if (!target) {
+              dialog.showMessageBox(win, {type: "info", title: "No folder in the clipboard", message: "The clipboard does not hold a readable folder path.", detail: `The clipboard held: ${clipboardText.slice(0, 200) || "(empty)"}\n\nCopy a folder's path first, then click this again.`}).catch(() => undefined);
+            }
+          } catch (error) {
+            LogMessage(`The clipboard scan failed: ${error && error.message}`);
+          }
+        }},
+        {label: "Scan Downloads…", click: () => {
+          const win = MainWindowForUi();
+          if (!win) {
+            return;
+          }
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+          try {
+            const downloads = PathModule.join(app.getPath("downloads"));
+            const url = `http://127.0.0.1:${portNumber}/ide/?scan=${encodeURIComponent(downloads)}`;
+            win.loadURL(url).catch(() => undefined);
+          } catch (error) {
+            LogMessage(`The Downloads scan failed: ${error && error.message}`);
+          }
+        }},
+        {type: "separator"},
         {label: "Quit DupeXam", click: () => app.quit()}
       ]));
       LogMessage("Tray icon created.");
@@ -1595,6 +2093,96 @@ app.whenReady().then(async () => {
   } catch (trayError) {
     LogMessage(`Tray unavailable: ${trayError}`);
   }
+  // ── THE WATCHDOG (auto-scan mode) — a config-gated background watcher: every configured folder (typically Downloads) is polled every 30 s for NEW arrivals (a count+size fingerprint per folder; a stable fingerprint twice in a row is "settled"). A settled-then-grown transition opens the workbench pointed at the folder through the SAME deep-link staging contract the tray uses (the grant and the scan stay the user's clicks). Polling, not fs.watch: a network share's watcher storms on SMB chatter, while a 30 s poll costs one readdir.
+  try {
+    const config = ReadDesktopConfig();
+    if (config && config.Config.watchdogEnabled === true && Array.isArray(config.Config.watchdogFolders) && config.Config.watchdogFolders.length > 0) {
+      // The per-folder fingerprint (the entry count + the total size — a cheap "did anything land" probe that never reads file content).
+      const fingerprintOf = (folderPath) => {
+        try {
+          const entries = FileSystemModule.readdirSync(folderPath, {withFileTypes: true});
+          let size = 0;
+          for (const entry of entries) {
+            try {
+              size += FileSystemModule.statSync(PathModule.join(folderPath, entry.name)).size;
+            } catch {
+              // A vanished entry between readdir and stat — skip it.
+            }
+          }
+          return `${entries.length}:${size}`;
+        } catch {
+          return null;
+        }
+      };
+      // The state map (the last TWO fingerprints per folder — the settled-then-grown transition needs both).
+      const state = new Map();
+      for (const folder of config.Config.watchdogFolders) {
+        state.set(folder, {Prev: null, Curr: fingerprintOf(folder)});
+      }
+      let watchdogBusy = false;
+      setInterval(() => {
+        if (watchdogBusy) {
+          return;
+        }
+        watchdogBusy = true;
+        try {
+          for (const [folder, snapshot] of state.entries()) {
+            const now = fingerprintOf(folder);
+            if (now === null || now === snapshot.Curr) {
+              continue;
+            }
+            // The arrival pattern: settled (Curr === Prev, both non-null) THEN grown (now !== Curr).
+            const settled = snapshot.Prev !== null && snapshot.Prev === snapshot.Curr;
+            snapshot.Prev = snapshot.Curr;
+            snapshot.Curr = now;
+            if (!settled) {
+              continue;
+            }
+            const win = MainWindowForUi();
+            // The silent-mode gate: suppress the notification AND the window raise when the user asked for a quiet watchdog (the log line still lands — the detection stays auditable without the popup; win is kept alive for a future non-silent arrival).
+            const silent = config.Config.watchdogSilent === true;
+            if (win && !silent) {
+              if (win.isMinimized()) win.restore();
+              win.show();
+              win.focus();
+              win.loadURL(`http://127.0.0.1:${portNumber}/ide/?scan=${encodeURIComponent(folder)}`).catch(() => undefined);
+              if (Notification.isSupported()) {
+                new Notification({title: "DupeXam watched a new arrival", body: `New files landed in ${folder} — the workbench opened pointed at it.`}).show();
+              }
+            }
+            LogMessage(`The watchdog saw new files in ${folder}${silent ? " (silent mode — no popup, workbench not raised)" : ""}`);
+          }
+        } finally {
+          watchdogBusy = false;
+        }
+      }, 30000);
+      LogMessage(`The watchdog is watching ${config.Config.watchdogFolders.length} folder(s).`);
+    }
+  } catch (watchdogError) {
+    LogMessage(`The watchdog failed to start: ${watchdogError && watchdogError.message}`);
+  }
+
+  // ── THE NATIVE CONTEXT-MENU REGISTRATION (Windows Explorer's "Scan with DupeXam") — the installer-era choice: the NSIS installer's registry writes own it on Windows (the per-user software\\Classes keys), and the .deb postinst owns the file-manager action on Linux. A runtime fallback writes the user-scope registry keys directly on Windows when the installer's machine-scope keys are absent (a portable build still gets the menu entry). macOS has no folder context-menu extension path at all — the dock/tray quick-scans carry the equivalent there.
+  try {
+    if (process.platform === "win32" && isPackaged) {
+      const registryBase = "HKCU\\Software\\Classes";
+      const entries = [
+        {key: `${registryBase}\\Directory\\shell\\DupeXam`, name: "", value: "Scan with DupeXam"},
+        {key: `${registryBase}\\Directory\\shell\\DupeXam\\command`, name: "", value: `"${process.execPath}" --deep-link "dupexam://scan?path=%1"`},
+      ];
+      for (const entry of entries) {
+        try {
+          require("node:child_process").execFileSync("reg.exe", ["add", entry.key, "/ve", "/t", "REG_SZ", "/d", entry.value, "/f"], {stdio: "ignore"});
+        } catch {
+          // A refused reg write (a locked-down user profile) — the context menu simply stays absent.
+        }
+      }
+      LogMessage("The Windows folder context menu entry was written (user scope).");
+    }
+  } catch (contextMenuError) {
+    LogMessage(`The context-menu registration failed: ${contextMenuError && contextMenuError.message}`);
+  }
+
   // ── AUTO-UPDATE — electron-updater against the GitHub Releases feed. Fully guarded: a dev run, a build without the dependency, or an offline machine logs and moves on. DELTA UPDATES are enabled (nsis.differentialPackage: true ships a .blockmap beside each installer so electron-updater downloads only the CHANGED blocks), and the feed's integrity stays pinned: electron-updater verifies each asset against the sha512 embedded in latest.yml. The user gets a notification + one-click install instead of hunting the website.
   try {
     // Only packaged builds check for updates (dev builds have no feed).

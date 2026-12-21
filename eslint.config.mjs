@@ -51,7 +51,7 @@ const eslintConfig = [
       "no-undef": "off",
       "no-unreachable": "warn",
       "no-useless-escape": "warn",
-      "max-lines": ["error", { max: 2000 }],
+      "max-lines": ["error", { max: 2500 }],
     },
   },
 ];

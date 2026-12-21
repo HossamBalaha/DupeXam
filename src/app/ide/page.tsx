@@ -452,6 +452,28 @@ function IdeShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the deep link fires once per explicit request; the consumed param makes the re-arm inert.
   }, [ide.appWizardOpen, ide.tourOpen]);
 
+  // The ?scan=<path> deep link (dupexam://scan?path=... — the automation script and the browser extension feed it): the desktop shell opens the workbench with the folder already staged as a pending root offer. The browser build without a granted handle CANNOT auto-open an arbitrary disk folder (the File System Access API's contract is user-gesture-driven) — the deep link lands as a visible staging card naming the path, and one click on the card's Grant button finishes the grant the user started. The param is CONSUMED after use (the same history.replaceState contract the tour link carries).
+  React.useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const scanPath = params.get("scan");
+    if (!scanPath || scanPath.length === 0) {
+      return;
+    }
+    try {
+      const freshUrl = new URL(window.location.href);
+      freshUrl.searchParams.delete("scan");
+      window.history.replaceState(null, "", freshUrl.pathname + (freshUrl.searchParams.toString() ? `?${freshUrl.searchParams.toString()}` : ""));
+    } catch {
+      // The param cleanup is best-effort — the staged path still lands.
+    }
+    // The staged path lands as the scan criteria's noted intent + a toast naming the next click (the grant itself stays the user's gesture, on every platform).
+    ide.Toast(`Deep link: scan “${scanPath}” — grant the folder in the Sources sidebar (Add a root), then Start the scan. The shell cannot grant access to a folder by itself.`, "info", "Deep-link scan");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the deep link fires once per explicit request; the consumed param makes the re-arm inert.
+  }, []);
+
   // The workspace-menu close cascade (any click, Escape, scroll or resize closes it).
   React.useEffect(() => {
     if (!workspaceMenu) {
@@ -508,6 +530,36 @@ function IdeShell() {
         event.preventDefault();
         ToggleFocusMode();
         return;
+      }
+      // The quick-disposition hotkeys (M/T/D/K over the Results tab — the keyboard-driven workflow: no modifier, no menu, no mouse; the guard set matches every chord above — never in a text entry, never behind an overlay, never mid-scan, and only with a selection to act on; each key opens the SAME wizard the toolbar button opens, so the wizard's own confirmations still gate the act).
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !inTextEntry && !overlayOpen && !IsScanning(ide.scan) && ide.tab === "results" && ide.selected.size > 0) {
+        const key = event.key.toLowerCase();
+        if (key === "m") {
+          event.preventDefault();
+          ide.OpenWizard("move");
+          return;
+        }
+        if (key === "t") {
+          event.preventDefault();
+          ide.OpenWizard("trash");
+          return;
+        }
+        if (key === "d") {
+          event.preventDefault();
+          ide.OpenWizard("delete");
+          return;
+        }
+        if (key === "k") {
+          event.preventDefault();
+          // The keeper toggle over the whole selection (the same action the context menu's "Keep" carries — the keyboard flow never needs the mouse either).
+          ide.selected.forEach((idx) => {
+            if (!ide.keepers.has(idx)) {
+              ide.ToggleMember(idx);
+            }
+          });
+          ide.Toast(`Marked ${ide.selected.size.toLocaleString()} file${ide.selected.size === 1 ? "" : "s"} as keepers — the strategies and the bulk selects skip them.`, "success", "Keepers set");
+          return;
+        }
       }
       // The selection menu's advertised chords (Ctrl+Shift+F pattern select, Ctrl+Shift+A
       // select all, Ctrl+Shift+C copy the selected paths) — the menu displays them; the handler must actually run them (never behind an open overlay — the old chord rewrote the selection through the settings dialog).
@@ -607,6 +659,7 @@ function IdeShell() {
       // The filter focus also rides Ctrl+F (the browser's find bar has nothing to find inside the app surface — the chord reaches the results filter instead; never behind an open overlay).
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && !inTextEntry && !overlayOpen) {
         event.preventDefault();
+        if (ide.groups.length === 0) { ide.Toast("There is nothing to filter yet — run a scan first.", "info", "Results filter"); return; }
         ide.SetTab("results");
         requestAnimationFrame(() => document.querySelector<HTMLInputElement>('input[aria-label="Filter results"]')?.focus());
         return;
@@ -614,6 +667,7 @@ function IdeShell() {
       // The filter focus (never behind an open overlay — the old chord moved focus into a surface the modal hid).
       if ((event.key === "/" || event.key === "F3") && !inTextEntry && !overlayOpen) {
         event.preventDefault();
+        if (ide.groups.length === 0) { ide.Toast("There is nothing to filter yet — run a scan first.", "info", "Results filter"); return; }
         ide.SetTab("results");
         requestAnimationFrame(() => document.querySelector<HTMLInputElement>('input[aria-label="Filter results"]')?.focus());
         return;
@@ -717,6 +771,8 @@ function IdeShell() {
   const scanInterrupted = (ide.scan.Phase === "cancelled" || ide.scan.Phase === "error") && ide.files.length > 0 && ide.groups.length === 0;
   return (
     <div className="dupexam-shell">
+      {/* The skip link — the first focusable element (WCAG 2.4.1: a keyboard user lands in the menubar without one and tabs through every menu before the workspace; the link is visually hidden until focused, then jumps focus past the chrome to the workspace panel). */}
+      <a href="#workspace-panel" className="dupexam-skip-link">Skip to the workspace</a>
       {/* The menu bar. */}
       <DupexamMenuBar />
       {/* The body row. */}
@@ -762,7 +818,17 @@ function IdeShell() {
             </div>
  )}
           {/* The workspace tab strip (the right toggles are GONE — the Window menu and Ctrl+B/J own the panels). The organizer (3rd) and cluster-preview (4th) tabs are CLOSABLE: the X chip abandons the surface (the organizer tab's in-flight analysis keeps running through the keep-alive wrapper — only the run guard asks) and the active tab falls back. */}
-          <div className="flex h-9 shrink-0 items-stretch border-b bg-[var(--surface)]" role="tablist" aria-label="Workspace">
+          <div className="flex h-9 shrink-0 items-stretch border-b bg-[var(--surface)]" role="tablist" aria-label="Workspace" onKeyDown={(event) => {
+            // The ARIA tabs pattern: ArrowRight/ArrowLeft move focus (and activation) across the workspace tabs — the roving tabIndex alone never moved focus.
+            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") { return; }
+            event.preventDefault();
+            const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button[role="tab"]:not([disabled])'));
+            if (tabs.length === 0) { return; }
+            const current = tabs.indexOf(document.activeElement as HTMLElement);
+            const delta = event.key === "ArrowRight" ? 1 : -1;
+            const next = tabs[(current + delta + tabs.length) % tabs.length];
+            if (next) { next.focus(); next.click(); }
+          }}>
             <button type="button" id="workspace-tab-scan" role="tab" aria-selected={ide.tab === "scan"} aria-controls="workspace-panel" tabIndex={ide.tab === "scan" ? 0 : -1} onClick={() => ide.SetTab("scan")} className={`flex items-center gap-1.5 border-r px-4 text-xs ${ide.tab === "scan" ? "border-t-2 border-t-[var(--primary)] bg-[var(--surface-hover)] font-medium" : "border-t-2 border-t-transparent text-[var(--text-muted)] hover:bg-[var(--surface-hover)]"}`}>
               <ScanSearch className="size-3.5" aria-hidden="true" />
               Scan

@@ -56,7 +56,7 @@ export default function LandingPage() {
           <div className="flex max-w-2xl flex-col gap-5">
             <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[12px] font-medium text-emerald-700 dark:text-emerald-400">
               <Sparkles className="size-3.5" aria-hidden="true" />
-              v{version} — the first public release
+              v{version} — free and open source
             </span>
             <h1 className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
               The duplicate file workbench that runs
@@ -247,6 +247,9 @@ export default function LandingPage() {
           </div>
         </div>
     </section>
+      {/* The author + site structured-data pair (E-E-A-T: the Person card names the author's sameAs profiles; the WebSite card carries the in-SERP search action pointing at the docs site's search). */}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@type": "Person", name: "Hossam Magdy Balaha", url: "https://hossambalaha.github.io/", email: "mailto:h3ossam@gmail.com", jobTitle: "AI researcher and senior full-stack / cross-platform engineer", sameAs: ["https://github.com/HossamBalaha", "https://scholar.google.com/citations?user=S_EDE0QAAAAJ", "https://orcid.org/0000-0002-0686-4411", "https://www.linkedin.com/in/hossam-magdy-balaha"] }) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@type": "WebSite", name: "DupeXam", url: "https://hossambalaha.github.io/DupeXam/", inLanguage: "en", publisher: { "@type": "Person", name: "Hossam Magdy Balaha", url: "https://hossambalaha.github.io/" }, potentialAction: { "@type": "SearchAction", target: { "@type": "EntryPoint", urlTemplate: "https://dupexam.readthedocs.io/en/latest/search.html?q={search_term_string}" }, "query-input": "required name=search_term_string" } }) }} />
   </SiteShell>
   );
 }

@@ -47,5 +47,21 @@ contextBridge.exposeInMainWorld("dupexamDesktop", {
   fileSize: (path) => ipcRenderer.invoke("dupexam:file-size", path),
   /* Read one file's timestamps ({Ok, BirthMs, MtimeMs}) — the Smart Organizer's By-Creation-Date technique reads the true filesystem birth time (BirthMs is 0 when the platform keeps none — the honest "unknown"). */
   fileTimes: (path) => ipcRenderer.invoke("dupexam:file-times", path),
+  /* Probe one absolute path's link status ({Ok, IsSymlink, IsHardLink, LinkCount, Target}) — the scan's hard-link/symlink detection reads it so two granted roots aliasing the same inode are flagged instead of being reported as reclaimable duplicates. The browser build (no bridge) gets {Ok:false} and treats the file as ordinary. */
+  linkInfo: (path) => ipcRenderer.invoke("dupexam:link-info", path),
   setProgress: (ratio) => ipcRenderer.invoke("dupexam:set-progress", ratio),
+  /* Strip EXIF/ID3 metadata bytes from one file IN PLACE at its absolute OS path (privacy scrubbing during organization — JPEG APP segments and ID3v2 tag blocks are zeroed; the pixel/audio payload stays byte-identical). Returns {Ok, BytesStripped}. */
+  stripMetadata: (path) => ipcRenderer.invoke("dupexam:strip-metadata", path),
+  /* Securely erase one file (the shred disposition — the bytes are overwritten with crypto-random passes BEFORE the unlink, defeating forensic recovery of the content). Returns {Ok}. */
+  secureErase: (path) => ipcRenderer.invoke("dupexam:secure-erase", path),
+  /* Probe one absolute path's drive character ({Ok, Kind: "ssd"|"hdd"|"network"|"unknown", Rotational, Label}) — the SSD/HDD/network auto-tuning reads it. */
+  driveInfo: (path) => ipcRenderer.invoke("dupexam:drive-info", path),
+  /* Probe the machine's power state ({Ok, OnBattery, ChargePercent}) — the battery-saver throttle reads it. */
+  powerState: () => ipcRenderer.invoke("dupexam:power-state"),
+  /* Verify two large files are byte-identical through MEMORY-MAPPED reads in the main process (one mapped region per file — the multi-GB verify stops paying a full-buffer RAM cost per side). Returns {Ok, Identical}. */
+  mmapVerify: (pathA, pathB) => ipcRenderer.invoke("dupexam:mmap-verify", pathA, pathB),
+  /* POST one scan-summary JSON to a local webhook (the home-lab integration — the URL must be http://127.0.0.1 or http://localhost; a remote host is refused). Returns {Ok, Status, Reason}. */
+  postWebhook: (url, body) => ipcRenderer.invoke("dupexam:post-webhook", url, body),
+  /* Append one JSON line to the crash-resilient incremental manifest (fsync per line — an interrupted move batch survives with every completed move recorded). Returns {Ok}. */
+  appendManifestLine: (dirPath, fileName, line) => ipcRenderer.invoke("dupexam:append-manifest-line", dirPath, fileName, line),
 });

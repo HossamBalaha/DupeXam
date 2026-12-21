@@ -179,6 +179,26 @@ html[data-numbers="tabular"] [data-tutorial="status"] { font-variant-numeric: ta
 .dupexam-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 .dupexam-scroll::-webkit-scrollbar-track { background: transparent; }
 
+/* The skip link: visually hidden until focused (WCAG 2.4.1 — the first tab stop jumps straight past the menubar chrome to the workspace panel). */
+.dupexam-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+}
+.dupexam-skip-link:focus {
+  left: 0.5rem;
+  top: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: 0.375rem;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+}
+
 /* The split gutters (pointer-drag resizing, ARIA separators). */
 .dupexam-split-gutter {
   flex: 0 0 4px;
@@ -383,4 +403,17 @@ select:disabled, input:disabled, textarea:disabled, input[type="checkbox"]:disab
   opacity: 0.65;
   cursor: not-allowed;
   filter: grayscale(0.55);
+}
+
+/* The visually-hidden utility (the screen-reader live regions and summary labels — layout-invisible, reader-loud). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
 }

@@ -1,5 +1,5 @@
 /** The actions slice: one factory building the full actions map over the shared state writer — every side-effectful IDE action (roots, selection, dispositions, dialogs, presets, clipboard, recovery) lives here, kept out of the provider. */
-import type { FileRecord, OperationRecord, ScanCriteria, ScanPreset, ClipEntry } from "@/lib/dupexam/types";
+import type { DuplicateGroup, FileRecord, OperationRecord, ScanCriteria, ScanPreset, ClipEntry } from "@/lib/dupexam/types";
 import { IsScanning } from "./ide-scan";
 import { IsOrganizerAnalyzing } from "@/lib/dupexam/organizer-analyzing";
 import { Selector, SelectionOps, STRATEGIES } from "@/lib/dupexam/selector";
@@ -10,7 +10,9 @@ import { HasFsApi, ToScanRootRecord } from "@/lib/dupexam/fs-compat";
 import { ExportSettings, ImportSettingsChecked, ResetSettings, SaveSettings, ToastDurationMs, type Settings } from "@/lib/dupexam/settings";
 import { ThemeToCssVars, FindTheme, ClearCustomTheme, ThemeFamilyOf, DefaultThemeForFamily } from "@/lib/dupexam/themes";
 import { EmptyFilter, FilteredFiles } from "@/lib/dupexam/results";
-import { FormatBytes, ClipboardRing, MakePresetId, DownloadText, CopyToClipboard as WriteSystemClipboard } from "@/lib/dupexam/utils";
+import { FormatBytes, ClipboardRing, MakePresetId, DownloadText, DownloadBinary, CopyToClipboard as WriteSystemClipboard } from "@/lib/dupexam/utils";
+import { BuildSignedAudit } from "@/lib/dupexam/compliance";
+import { BuildHtmlReport, BuildSqliteExport } from "@/lib/dupexam/reporting";
 import { Scanner } from "@/lib/dupexam/scanner";
 import { LAYOUT_KEYS, WIZARD_DONE_KEY } from "@/lib/dupexam/config";
 import { GetModalApi } from "@/components/dupexam/dialog-host";
@@ -621,6 +623,39 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
         toast(`Skipped ${skippedCount.toLocaleString()} keeper-marked file${skippedCount === 1 ? "" : "s"} (the keepers stay unselected).`, "info", "Keepers protected");
       }
     },
+    SelectGroupMembers(groupIdx) {
+      // The mid-scan guard (the same race every selection path carries).
+      if (!guardScanIdle("group bulk select")) {
+        return;
+      }
+      // The unified per-group bulk select — the SINGLE source every surface dispatches (the table's group-head context menu, the cards' header Select button and its context menu, the biggest-wins board, the gallery): every FILTER-VISIBLE member of the group except hand-marked keepers, in ONE state write. The shape differences the per-surface loops once carried (the cards ticked their visibleMembers, the table re-filtered group.Members through its own PassesFilter copy, the wins board walked a third loop) selected different sets per surface; this action is the one contract now. The RANGE ANCHOR is deliberately untouched (a bulk select is not a click — Shift+Arrow keeps extending from wherever the user's last click landed instead of an invisible last-looped member).
+      let addedCount = 0;
+      let keptCount = 0;
+      write((prev) => {
+        const group = prev.groups[groupIdx];
+        if (!group) {
+          return prev;
+        }
+        const visible = new Set(FilteredFiles(prev.files, prev.groups, prev.filter));
+        const selected = new Set(prev.selected);
+        group.Members.forEach((idx) => {
+          if (visible.has(idx) && !selected.has(idx) && !prev.keepers.has(idx)) {
+            selected.add(idx);
+            addedCount += 1;
+          }
+        });
+        keptCount = group.Members.filter((idx) => prev.keepers.has(idx)).length;
+        if (addedCount === 0) {
+          return prev;
+        }
+        return { ...prev, selected, undoStack: [...prev.undoStack.slice(-9), { Selected: prev.selected, Keepers: prev.keepers }] };
+      });
+      if (addedCount > 0) {
+        toast(`${addedCount.toLocaleString()} member${addedCount === 1 ? "" : "s"} selected${keptCount > 0 ? ` · ${keptCount.toLocaleString()} keeper${keptCount === 1 ? "" : "s"} protected` : ""}.`, "info", "Group selected");
+      } else {
+        toast(`Every visible member of this group is already selected or keeper-marked.`, "info", "Nothing to select");
+      }
+    },
     ToggleMember(idx) {
       // The mid-scan guard (a mid-scan tick lands on files the completion write replaces).
       if (!guardScanIdle("selection tick")) {
@@ -745,7 +780,7 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
     },
     ResetFilter() {
       // The filter reset.
-      write((prev) => ({ ...prev, filter: EmptyFilter() }));
+      write((prev) => ({ ...prev, filter: EmptyFilter(), scoreFloor: 0 }));
     },
     ToggleGrouped() {
       // The view mode toggle.
@@ -967,7 +1002,7 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
           return;
         }
         const outcome = await Executor.ExecuteCopyExport({ Records: records, Roots: read().roots, Kind: "MoveToFolder", Label: "move export", Deflate: read().settings.scan.zipDeflate, SidecarSha256: true });
-        toast(`No File System Access API in this browser — exported ${outcome.Succeeded.toLocaleString()} file copies + the ${outcome.OpId}.recovery manifest to your downloads. The source folder was NOT modified.`, outcome.Failed ? "warning" : "info", "Move exported (not executed)");
+        toast(`No File System Access API in this browser — exported ${outcome.Succeeded.toLocaleString()} file copies + the ${outcome.OpId}.recovery manifest to your downloads. The source folder was NOT modified.`, outcome.Failed ? "warning" : "info", "Move exported (not executed)", outcome.RetrySidecar ? { Label: "Retry sidecar download", Run: () => { outcome.RetrySidecar?.(); toast("The checksum sidecar download was re-requested — the SHA-256 is also in the operation record.", "info", "Sidecar retried"); } } : undefined);
         await deps.ScanLifecycle.RefreshOperations();
         write((prev) => ({ ...prev, wizard: null }));
         return;
@@ -1019,7 +1054,7 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
           return;
         }
         const outcome = await Executor.ExecuteCopyExport({ Records: records, Roots: read().roots, Kind: "Trash", Label: "trash export", Deflate: read().settings.scan.zipDeflate, SidecarSha256: true });
-        toast(`No File System Access API in this browser — exported ${outcome.Succeeded.toLocaleString()} file copies + the ${outcome.OpId}.recovery manifest to your downloads. The source folder was NOT modified.`, outcome.Failed ? "warning" : "info", "Trash exported (not executed)");
+        toast(`No File System Access API in this browser — exported ${outcome.Succeeded.toLocaleString()} file copies + the ${outcome.OpId}.recovery manifest to your downloads. The source folder was NOT modified.`, outcome.Failed ? "warning" : "info", "Trash exported (not executed)", outcome.RetrySidecar ? { Label: "Retry sidecar download", Run: () => { outcome.RetrySidecar?.(); toast("The checksum sidecar download was re-requested — the SHA-256 is also in the operation record.", "info", "Sidecar retried"); } } : undefined);
         await deps.ScanLifecycle.RefreshOperations();
         write((prev) => ({ ...prev, wizard: null }));
         return;
@@ -1032,10 +1067,10 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
         return;
       }
       toast(`Trashed ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery is NOT possible from trash.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Trash complete");
-      // The results refresh: the trashed files leave the table — and a settled trash bumps the tree epoch.
+      // The results refresh: the trashed files leave the table — and a settled trash bumps the tree epoch. The vanished rows prune TOO (the executor's own contract: a vanished source is a stale row an earlier disposition already took — leaving it selectable re-disposes a dead path on every retry).
       write((prev) => {
-        const patch = PruneDisposedRecords(prev, new Set(outcome.SucceededPaths));
-        return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + (outcome.Succeeded > 0 ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + (outcome.Succeeded > 0 ? 1 : 0) };
+        const patch = PruneDisposedRecords(prev, new Set([...outcome.SucceededPaths, ...(outcome.VanishedPaths ?? [])]));
+        return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) };
       });
       await deps.ScanLifecycle.RefreshOperations();
       write((prev) => ({ ...prev, wizard: null }));
@@ -1052,17 +1087,17 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
       }
       // The delete disposition.
       const records = read().files.filter((_, idx) => read().selected.has(idx));
-      const outcome = await Executor.ExecuteDelete({ Records: records, Roots: read().roots, DryRun: options?.DryRun, OnProgress: options?.OnProgress, ShouldCancel: options?.ShouldCancel });
+      const outcome = await Executor.ExecuteDelete({ Records: records, Roots: read().roots, DryRun: options?.DryRun, Secure: options?.Secure, OnProgress: options?.OnProgress, ShouldCancel: options?.ShouldCancel });
       if (options?.DryRun) {
         const lines = outcome.DryRunLines ?? [];
         toast(`The dry run rendered ${lines.length.toLocaleString()} permanent removals — nothing was deleted.`, "info", "Dry run complete");
         return;
       }
       toast(`Deleted ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — permanent, no recovery.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Delete complete");
-      // The results refresh: the deleted files leave the table — and a settled delete bumps the tree epoch.
+      // The results refresh: the deleted files leave the table — and a settled delete bumps the tree epoch. The vanished rows prune TOO (the same stale-row contract the move and trash carry).
       write((prev) => {
-        const patch = PruneDisposedRecords(prev, new Set(outcome.SucceededPaths));
-        return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + (outcome.Succeeded > 0 ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + (outcome.Succeeded > 0 ? 1 : 0) };
+        const patch = PruneDisposedRecords(prev, new Set([...outcome.SucceededPaths, ...(outcome.VanishedPaths ?? [])]));
+        return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) };
       });
       await deps.ScanLifecycle.RefreshOperations();
       write((prev) => ({ ...prev, wizard: null }));
@@ -1178,6 +1213,84 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
       const rows = operations.map((operation) => [operation.OpId, operation.Kind, String(operation.CreatedAt), new Date(operation.CreatedAt).toISOString(), String(operation.TotalFiles), String(operation.TotalBytes), String(operation.Succeeded), String(operation.Failed), `"${(operation.Destination || "").replace(/"/g, '""')}"`].join(","));
       DownloadText(`dupexam-operations-${new Date().toISOString().slice(0, 10)}.csv`, [header, ...rows].join("\n"), "text/csv");
       toast(`Exported ${operations.length} operation records as CSV.`, "success", "Operations exported");
+    },
+    ExportHtmlReport() {
+      // The standalone interactive HTML report (self-contained — opens in any browser with no app and no network; the data rides inline).
+      if (!read().files.length) {
+        toast("Run a scan first — the report needs findings to render.", "info", "HTML report");
+        return;
+      }
+      const state = read();
+      const html = BuildHtmlReport({ Roots: state.roots, Files: state.files, Groups: state.groups, ScannedAt: Date.now(), ScannedBytes: state.scan.BytesSeen });
+      DownloadText(`dupexam-report-${new Date().toISOString().slice(0, 10)}.html`, html, "text/html");
+      toast(`The standalone HTML report landed (${state.groups.length.toLocaleString()} groups inline — open it in any browser, it needs no app and no network).`, "success", "HTML report exported");
+    },
+    ExportSqliteBundle() {
+      // The SQLite export (the .sql companion with CREATE+INSERT for every client + the .sqlite container the DB Browser opens).
+      if (!read().files.length) {
+        toast("Run a scan first — the export needs scan metadata.", "info", "SQLite export");
+        return;
+      }
+      const state = read();
+      const { SqlText, SqliteBytes } = BuildSqliteExport({ Roots: state.roots, Files: state.files, Groups: state.groups, ScannedAt: Date.now(), ScannedBytes: state.scan.BytesSeen });
+      const stamp = new Date().toISOString().slice(0, 10);
+      DownloadText(`dupexam-export-${stamp}.sql`, SqlText, "application/sql");
+      DownloadBinary(`dupexam-export-${stamp}.sqlite`, SqliteBytes);
+      toast(`The SQL export landed as two files: the .sql (executes in any SQL client — the INSERTs carry every file, group and root) and the .sqlite container the DB Browser opens.`, "success", "SQLite export");
+    },
+    ExportSignedAudit() {
+      // The cryptographically signed audit export (the operations history + a digest + an ECDSA signature any verifier checks offline).
+      const operations = read().operations;
+      if (!operations.length) {
+        toast("The operation history is empty — a signed audit of nothing is not a document.", "info", "Signed audit");
+        return;
+      }
+      void (async () => {
+        const exported = await BuildSignedAudit({ Application: "DupeXam", Version: "0.3.0", ExportedFrom: "the operations history", Operations: operations });
+        DownloadText(`dupexam-audit-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(exported, null, 2), "application/json");
+        toast(`The signed audit export landed — ${operations.length.toLocaleString()} operation records, the SHA-256 digest and the ECDSA P-256 signature (the public key rides inside; any verifier checks it offline).`, "success", "Signed audit exported");
+      })();
+    },
+    ExportSessionSnapshot() {
+      // The session snapshot (.dupexam-session — the scan state, the filters, the selections and the keepers, loadable on another machine to REVIEW the findings without re-scanning).
+      const state = read();
+      if (!state.files.length) {
+        toast("Run a scan first — a snapshot with no findings reviews nothing.", "info", "Session snapshot");
+        return;
+      }
+      const snapshot = { FormatVersion: 1 as const, Application: "DupeXam", Kind: "dupexam-session", SavedAt: Date.now(), Criteria: state.criteria, Filter: { ...state.filter, Query: "" }, SelectedPaths: [...state.selected].map((idx) => state.files[idx]?.Path ?? "").filter(Boolean), KeeperPaths: [...state.keepers].map((idx) => state.files[idx]?.Path ?? "").filter(Boolean), PinnedPaths: [...state.pinned].map((idx) => state.files[idx]?.Path ?? "").filter(Boolean), Files: state.files, Groups: state.groups };
+      DownloadText(`dupexam-session-${new Date().toISOString().slice(0, 10)}.dupexam-session`, JSON.stringify(snapshot), "application/json");
+      toast(`The session snapshot landed (${state.groups.length.toLocaleString()} groups, ${state.selected.size.toLocaleString()} selected, ${state.keepers.size.toLocaleString()} keepers — load it from the File menu on any machine to review the findings without re-scanning).`, "success", "Session snapshot exported");
+    },
+    ImportSessionSnapshot() {
+      // The session-snapshot loader (a .dupexam-session file — the findings, the filters and the marks restore onto a fresh boot for review).
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".dupexam-session,application/json";
+      input.onchange = () => {
+        const file = input.files?.[0];
+        if (!file) {
+          return;
+        }
+        void (async () => {
+          try {
+            const parsed = JSON.parse(await file.text()) as { FormatVersion?: number; Kind?: string; Criteria?: ScanCriteria; Filter?: Record<string, unknown>; SelectedPaths?: string[]; KeeperPaths?: string[]; PinnedPaths?: string[]; Files?: FileRecord[]; Groups?: DuplicateGroup[] };
+            if (parsed.Kind !== "dupexam-session" || !Array.isArray(parsed.Files) || !Array.isArray(parsed.Groups)) {
+              toast("That file is not a DupeXam session snapshot (the Kind marker or the Files/Groups arrays are absent).", "danger", "Snapshot refused");
+              return;
+            }
+            const pathToIdx = new Map(parsed.Files.map((file, idx) => [file.Path, idx]));
+            const selected = new Set((parsed.SelectedPaths ?? []).map((path) => pathToIdx.get(path)).filter((idx): idx is number => idx !== undefined));
+            const keepers = new Set((parsed.KeeperPaths ?? []).map((path) => pathToIdx.get(path)).filter((idx): idx is number => idx !== undefined));
+            const pinned = new Set((parsed.PinnedPaths ?? []).map((path) => pathToIdx.get(path)).filter((idx): idx is number => idx !== undefined));
+            write((prev) => ({ ...prev, files: parsed.Files as FileRecord[], groups: parsed.Groups as DuplicateGroup[], selected, keepers, pinned, scan: { ...prev.scan, Phase: "done", FilesSeen: (parsed.Files as FileRecord[]).length, BytesSeen: (parsed.Files as FileRecord[]).reduce((acc, file) => acc + file.Size, 0) }, tab: "results" }));
+            toast(`The snapshot restored — ${(parsed.Files as FileRecord[]).length.toLocaleString()} files, ${(parsed.Groups as DuplicateGroup[]).length.toLocaleString()} groups, ${selected.size.toLocaleString()} selected. A review copy: dispositions stay disabled until you re-grant the roots (File ▸ Add root).`, "success", "Session snapshot loaded");
+          } catch (error) {
+            toast(`The snapshot file does not parse (${String((error as Error)?.message ?? error)}).`, "danger", "Snapshot refused");
+          }
+        })();
+      };
+      input.click();
     },
     ApplyThemeNow() {
       // The manual theme re-apply.

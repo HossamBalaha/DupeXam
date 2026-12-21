@@ -74,14 +74,14 @@ function Field({ label, hint, help, icon: Icon, children }: { label: string; hin
   // The row layout.
   return (
     <div className="flex items-center gap-2 py-1.5 text-xs">
-      <span className="flex w-28 shrink-0 items-center gap-1.5 text-[var(--text-muted)]">
+      <label className="flex w-28 shrink-0 items-center gap-1.5 text-[var(--text-muted)]">
         {Icon ? <Icon className="size-3.5 shrink-0 opacity-70" aria-hidden="true" /> : null}
         {label}
         {help ? <FieldHelp text={help} /> : null}
-      </span>
-      <label className="flex min-w-0 flex-1 items-center gap-2" title={hint}>
-        {children}
       </label>
+      <div className="flex min-w-0 flex-1 items-center gap-2" title={hint}>
+        {children}
+      </div>
     </div>
  );
 }
@@ -563,6 +563,8 @@ export function ScanView() {
       {ide.checkpoint && !scanning && ide.files.length === 0 && CheckpointRootsAccessible(ide.checkpoint.RootNames, ide.roots, ide.sessionRootNames) && (
         <div className="mx-3 mt-2 rounded border border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_8%,transparent)] px-2.5 py-2 text-[11px] leading-relaxed">
           <div className="mb-1 font-medium">A scan checkpoint is saved ({ide.checkpoint.FileCount.toLocaleString()} files over {ide.checkpoint.RootNames.length.toLocaleString()} root{ide.checkpoint.RootNames.length === 1 ? "" : "s"}).</div>
+          {/* The stage cursor (a mid-stage checkpoint names its exact progress — the incremental resume offset, not just the stage id). */}
+          {ide.checkpoint.Stage.includes("@") && <div className="mb-1 text-[var(--text-muted)]">Interrupted mid-stage: {ide.checkpoint.Stage.split("@")[0]} — {Number(ide.checkpoint.Stage.split("@")[1]).toLocaleString()} items were already settled; the resume skips them.</div>}
           <div className="flex flex-wrap gap-1.5">
             <button type="button" onClick={() => void ide.ResumeCheckpoint()} className="rounded border border-[var(--primary)] px-2 py-0.5 font-medium text-[var(--primary)] hover:bg-[color-mix(in_srgb,var(--primary)_10%,transparent)]">
               Load the checkpoint

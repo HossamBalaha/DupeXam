@@ -7,6 +7,7 @@ import { DownloadZipAsync, type ZipEntry } from "./zip";
 import { APP_NAME, APP_VERSION } from "./config";
 import { Logger } from "./logger";
 import { GetDesktopBridge } from "./fs-compat";
+import { RedactPii } from "./compliance";
 
 /** The move wizard options. */
 /** The streamed chunk default (Settings ▸ Performance ▸ Hash chunk owns the live value — this constant is only the fallback when an options object carries none). */
@@ -71,6 +72,8 @@ export interface DeleteOptions {
   OnProgress?: (done: number, total: number, lastPath: string) => void;
   /** Optional: the cancel probe. */
   ShouldCancel?: () => boolean;
+  /** Optional: the SECURE erase (the shred disposition — the bytes are overwritten with crypto-random passes before the unlink on the desktop build; a plain-browser run refuses the shred honestly instead of pretending). */
+  Secure?: boolean;
 }
 
 /** The recovery manifest (the OP-….recovery / ORG-….recovery file). */
@@ -623,7 +626,7 @@ export const Executor = {
         skippedCount += 1;
         skipReasons.Vanished += 1;
         vanishedPaths.push(record.Path);
-        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the source file is no longer in its folder (an earlier move, organization or restore already took it); the results row was stale.", NewPath: "" });
+        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: `Skipped — the source file is no longer in its folder (an earlier move, organization or restore already took it); the results row was stale. [observed at ${new Date().toISOString()}; suspected cause: deleted or moved by an external process, an earlier disposition in this session, or a synchronized folder replacing the tree]`, NewPath: "" });
         options.OnProgress?.(recordIdx + 1, options.Records.length, "(already gone)");
         continue;
       }
@@ -896,7 +899,7 @@ export const Executor = {
         skippedCount += 1;
         skipReasons.Vanished += 1;
         vanishedPaths.push(record.Path);
-        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the source file is no longer in its folder (an earlier move, organization or restore already took it); the results row was stale.", NewPath: "" });
+        entries.push({ OriginalPath: record.Path, OriginalRootName: parent.Root?.Name ?? "", OriginalRelPath: parent.RelPath, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: `Skipped — the source file is no longer in its folder (an earlier move, organization or restore already took it); the results row was stale. [observed at ${new Date().toISOString()}; suspected cause: deleted or moved by an external process, an earlier disposition in this session, or a synchronized folder replacing the tree]`, NewPath: "" });
         options.OnProgress?.(recordIdx + 1, options.Records.length, "(already gone)");
         continue;
       }
@@ -1248,10 +1251,17 @@ export const Executor = {
           options.OnProgress?.(recordIdx + 1, options.Records.length, "(no disk path)");
           continue;
         }
-        // The per-record bridge isolation (a rejected IPC once aborted the delete loop mid-flight with no audit record).
+        // The per-record bridge isolation (a rejected IPC once aborted the delete loop mid-flight with no audit record). The SECURE flag routes to the shred bridge first (the overwrite passes, then the unlink); the plain delete stays the default.
         let outcome: { Ok: boolean; Reason?: string };
         try {
-          outcome = await desktopBridge.deleteFile(osPath);
+          if (options.Secure && typeof desktopBridge.secureErase === "function") {
+            outcome = await desktopBridge.secureErase(osPath);
+          } else if (options.Secure) {
+            // The shred was requested but the preload lacks the bridge (an older desktop build) — the honest refusal, never a plain delete masquerading as a shred.
+            outcome = { Ok: false, Reason: "the secure-erase bridge is unavailable in this build — update the desktop app, or run the plain delete" };
+          } else {
+            outcome = await desktopBridge.deleteFile(osPath);
+          }
         } catch (bridgeError) {
           outcome = { Ok: false, Reason: `the desktop bridge call failed (${String((bridgeError as Error)?.message ?? bridgeError)})` };
         }
@@ -1267,6 +1277,13 @@ export const Executor = {
         continue;
       }
       if (parent.ParentHandle) {
+        // The shred contract in the plain browser: the FS API cannot overwrite bytes in place — the shred degrades to an HONEST FAILURE naming the limitation, never a plain removeEntry dressed as a secure erase.
+        if (options.Secure) {
+          failed += 1;
+          lines.push(`FAILED ${record.Path} — the secure erase needs the desktop build (the browser's file API cannot overwrite bytes in place).`);
+          options.OnProgress?.(recordIdx + 1, options.Records.length, "(shred unavailable)");
+          continue;
+        }
         try {
           await parent.ParentHandle.removeEntry(parent.Name);
           succeeded += 1;
@@ -1308,7 +1325,7 @@ export const Executor = {
   },
 
   /** The Firefox/Safari degradation (no FS API): bundle the selected files as ONE ZIP archive (copies, the browser's single save flow — no throttled per-file anchor burst) plus the recovery manifest and the operation logs inside it — the source folder is never modified. The optional DEFLATE pass (when the browser exposes CompressionStream) and the sidecar .sha256 checksum file ride along. */
-  async ExecuteCopyExport(options: { Records: FileRecord[]; Roots: ScanRoot[]; Kind: "MoveToFolder" | "Trash"; Label: string; Deflate?: boolean; SidecarSha256?: boolean }): Promise<{ OpId: string; Succeeded: number; Failed: number; Reason?: string }> {
+  async ExecuteCopyExport(options: { Records: FileRecord[]; Roots: ScanRoot[]; Kind: "MoveToFolder" | "Trash"; Label: string; Deflate?: boolean; SidecarSha256?: boolean; RedactPii?: boolean }): Promise<{ OpId: string; Succeeded: number; Failed: number; Reason?: string; RetrySidecar?: () => void }> {
     // The operation identity.
     const opId = MakeOpId();
     // The entries accumulator (the same recovery-manifest shape the FS-API move writes).
@@ -1317,9 +1334,11 @@ export const Executor = {
     const members: ZipEntry[] = [];
     let succeeded = 0;
     let failed = 0;
-    // The in-memory archive budget (the whole ZIP buffers in RAM — a 2 GiB cap stops a multi-GB export from OOMing the tab; the export names the overflow instead of dying).
+    // The in-memory archive budget (the whole ZIP buffers in RAM — a 2 GiB cap stops a multi-GB export from OOMing the tab; the export names the overflow instead of dying). ZIP64 removed the FORMAT ceiling (65,535 entries / 4 GiB), not the MEMORY one — the budget stays the honest limit and its message names it as such.
     const budgetBytes = 2 * 1024 * 1024 * 1024;
     let budgetUsed = 0;
+    // The 65,535-entry soft guard: the ZIP64 tier ACCEPTS larger sets, but an export that large is almost always an accidental select-all — warn in the audit record instead of silently shipping a 4 GiB+ members table.
+    const ZIP64_SOFT_ENTRY_CEILING = 0xffff;
     // The per-record copy (the unified grant resolves the File over either provider; duplicates names get path-unique archive slots — the browser never renames them).
     for (const record of options.Records) {
       // The budget gate (the remaining records fail fast with a named reason — the archive still downloads with everything that fit).
@@ -1337,6 +1356,21 @@ export const Executor = {
         try {
           // The archive member (the root-named path keeps same-rel-path files from different granted roots apart — two roots both holding photos/a.jpg used to collide on one archive slot; the deflate flag now rides the payload members too, not just the manifest and logs).
           const bytes = new Uint8Array(await file.arrayBuffer());
+          // The PII redaction (the privacy contract: text-like members' emails/phones/card-shaped runs are masked IN THE ARCHIVE COPY — the source file on disk is never touched; a redacted member's sidecar digest names the REDACTED bytes so the archive is self-consistent).
+          let archiveBytes = bytes;
+          if (options.RedactPii && /\.(txt|md|csv|json|xml|yml|yaml|log|ini|cfg|conf|ts|js|py|html|css)$/i.test(record.Ext) && bytes.byteLength <= 4 * 1024 * 1024) {
+            try {
+              const text = new TextDecoder().decode(bytes);
+              const redacted = RedactPii(text);
+              archiveBytes = new TextEncoder().encode(redacted.Text);
+              if (redacted.Masked.some((family) => family.Count > 0)) {
+                const total = redacted.Masked.reduce((acc, family) => acc + family.Count, 0);
+                Logger.Info("PII redacted in the export copy", `${record.Path}: ${total.toLocaleString()} potential identifier${total === 1 ? "" : "s"} masked (${redacted.Masked.filter((f) => f.Count > 0).map((f) => `${f.Count} ${f.Label.toLowerCase()}`).join(", ")}) — the source file is untouched`);
+              }
+            } catch {
+              // The decode failed (binary content under a text extension) — the member rides unredacted.
+            }
+          }
           // The budget charges the REAL buffered bytes and the gate re-checks them (a file that grew since the scan used to slip its larger actual bytes past the scan-time gate; a read that throws charges nothing).
           if (budgetUsed + bytes.byteLength > budgetBytes) {
             failed += 1;
@@ -1345,7 +1379,7 @@ export const Executor = {
           }
           // The ACTUAL-bytes digest (the manifest once stamped the scan-time SHA-256 over whatever bytes landed in the archive — a file edited after the scan shipped a manifest that lied about its own contents). The digest derives from the bytes that are actually zipped; a known FullHash that disagrees marks the entry Failed instead.
           const actualSha = new Sha256();
-          actualSha.Update(bytes);
+          actualSha.Update(archiveBytes);
           const digestHex = actualSha.Digest();
           const recordedSha = record.FullHash ?? "";
           if (recordedSha && recordedSha !== digestHex) {
@@ -1354,7 +1388,7 @@ export const Executor = {
             continue;
           }
           budgetUsed += bytes.byteLength;
-          members.push({ Path: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Data: bytes, Deflate: options.Deflate });
+          members.push({ Path: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Data: archiveBytes, Deflate: options.Deflate });
           succeeded += 1;
           entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Size: bytes.byteLength, Sha256: digestHex, Mtime: record.Mtime, Status: "OK", Error: "", NewPath: `ZIP ${opId}: files/${root?.Name ?? "root"}/${rel}` });
         } catch {
@@ -1377,8 +1411,8 @@ export const Executor = {
     members.push({ Path: `${opId}/${opId}.recovery`, Data: new TextEncoder().encode(manifestJson), Deflate: options.Deflate });
     members.push({ Path: `${opId}/DupeXam-Log-${opId}.txt`, Data: new TextEncoder().encode(`DupeXam ${APP_VERSION} — ${options.Kind === "Trash" ? "trash" : "move"} export ${opId}\n\n${entries.map((entry) => `${entry.Status.padEnd(8)} ${entry.OriginalPath} → ${entry.NewPath || "(failed)"}`).join("\n")}\n`), Deflate: options.Deflate });
     members.push({ Path: `${opId}/DupeXam-Log-${opId}.json`, Data: new TextEncoder().encode(manifestJson), Deflate: options.Deflate });
-    // The one-archive download (the single save dialog — Firefox's per-file throttle never engages; the sidecar checksum lands beside it on request). The build is ISOLATED: a ZIP-bounds throw (65,535 entries, 4 GiB total) settles as a named failure instead of rejecting the whole disposition and losing the audit record.
-    let outcome: { Sha256: string; SkippedSidecar?: boolean };
+    // The one-archive download (the single save dialog — Firefox's per-file throttle never engages; the sidecar checksum lands beside it on request). The build is ISOLATED: a bounds throw settles as a named failure instead of rejecting the whole disposition and losing the audit record.
+    let outcome: { Sha256: string; SkippedSidecar?: boolean; RetrySidecar?: () => void };
     try {
       outcome = await DownloadZipAsync(`DupeXam-Export-${opId}`, members, options.SidecarSha256 ?? true);
     } catch (zipError) {
@@ -1391,13 +1425,17 @@ export const Executor = {
       }
       return { OpId: opId, Succeeded: 0, Failed: options.Records.length, Reason: reason };
     }
+    // The ZIP64-tier audit note (a members table past the classic 65,535-entry ceiling rode the ZIP64 extension — the audit record names the tier so a support triage never mistakes it for a writer defect).
+    if (members.length > ZIP64_SOFT_ENTRY_CEILING) {
+      Logger.Warn("The export archive used the ZIP64 extension", `${members.length.toLocaleString()} members crossed the classic 65,535-entry ceiling; the archive is valid — verify it opens in an extractor built this decade`);
+    }
     // The operations audit record (the Destination names the archive the browser saved).
     try {
       await RecordOperation({ OpId: opId, Kind: options.Kind, CreatedAt: Date.now(), TotalFiles: options.Records.length, TotalBytes: options.Records.reduce((acc, r) => acc + r.Size, 0), Succeeded: succeeded, Failed: failed, Destination: `ZIP DupeXam-Export-${opId} (${options.Label}) · sha256 ${outcome.Sha256.slice(0, 12)}…` });
     } catch {
       // The audit write is best-effort (the archive already downloaded at this point).
     }
-    return { OpId: opId, Succeeded: succeeded, Failed: failed };
+    return { OpId: opId, Succeeded: succeeded, Failed: failed, RetrySidecar: outcome.RetrySidecar };
   },
 };
 

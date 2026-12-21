@@ -2,10 +2,10 @@
 
 ```{admonition} TL;DR
 :class: tip
-This document describes the real architecture of the 0.2.0 tree, written against the source: a module-layout table across six layers (marketing pages, the IDE shell, the split React store, the workbench views, the engine under src/lib/dupexam/, and the platform scripts), the staged scan pipeline with its key invariants, the single-context state model with its three coordinated selection sets, and the disposition path from wizard through audit and restore. It closes with the verification surfaces — 287 vitest tests across 26 files, the 1,000-file deterministic corpus, and the bun run check / bun run build gates — and the four deployment surfaces: the standalone server, GitHub Pages, the electron-builder matrix, and ReadTheDocs. Use it to locate a responsibility before reading any module.
+This document describes the real architecture of the 0.3.0 tree, written against the source: a module-layout table across six layers (marketing pages, the IDE shell, the split React store, the workbench views, the engine under src/lib/dupexam/, and the platform scripts), the staged scan pipeline with its key invariants, the single-context state model with its three coordinated selection sets, and the disposition path from wizard through audit and restore. It closes with the verification surfaces — 348 vitest tests across 34 files, the 1,000-file deterministic corpus, and the bun run check / bun run build gates — and the four deployment surfaces: the standalone server, GitHub Pages, the electron-builder matrix, and ReadTheDocs. Use it to locate a responsibility before reading any module.
 ```
 
-This document describes the REAL architecture of the 0.2.0 tree — the module layout, the scan pipeline, the state model and the deployment surfaces. It is written against the source (`src/lib/dupexam/`, `src/components/dupexam/`, `src/app/`), not against intent.
+This document describes the REAL architecture of the 0.3.0 tree — the module layout, the scan pipeline, the state model and the deployment surfaces. It is written against the source (`src/lib/dupexam/`, `src/components/dupexam/`, `src/app/`), not against intent.
 
 ## The system at a glance
 
@@ -23,7 +23,7 @@ flowchart LR
     Engine["The engine (src/lib/dupexam)"]
   end
   Landing --> Shell
-  Download --> Releases["GitHub Releases (installers + .sha256)"]
+  Download --> Releases["GitHub Releases (installers + checksums)"]
   Shell --> Store
   Store --> Engine
   Engine --> FS[("The granted folders (File System Access API / directory input)")]
@@ -98,7 +98,7 @@ flowchart TD
 
 ## The verification surfaces
 
-- **The unit suites** — 287 vitest tests across 26 files (`tests/`): the engine stages, the scanner filter grammar, the selector contracts, the executor's manifest checksum, the ZIP writer, the logger ring, the export escaping and the strategy registry shape.
+- **The unit suites** — 348 vitest tests across 34 files (`tests/`): the engine stages, the scanner filter grammar, the selector contracts, the executor's manifest checksum, the ZIP writer, the logger ring, the export escaping and the strategy registry shape.
 - **The deterministic test corpus** — `python3 scripts/MakeTestCorpus.py` builds a 1,000-file folder (800 unique + 200 byte-identical copies across 130 groups, sizes from ~171 B to ~1.9 MB) with a ground-truth manifest; a scan of the granted `SampleLibrary` folder (Min size 0 B) must surface every planted group.
 - **The delivery gates** — `bun run check` (lint + typecheck + the unit suites) and `bun run build` (the standalone production build the desktop shell boots).
 

@@ -130,24 +130,27 @@ export const Logger = {
     return this.DroppedCount;
   },
 
-  /** The plain-text export (the trim header names how many lines fell off the ring before the window). */
-  ToText(): string {
-    // The line serialization.
+  /** The plain-text export (the trim header names how many lines fell off the ring before the window). An explicit window exports ONLY those entries — the per-level export path (warn-and-above diagnostics never bury the operator in debug noise). */
+  ToText(slice?: LogEntry[]): string {
+    // The line serialization (over the given window or the whole ring).
+    const entries = slice ?? this.Entries;
     const header = this.DroppedCount ? `# ${this.DroppedCount.toLocaleString()} earlier entr${this.DroppedCount === 1 ? "y" : "ies"} fell off (or were cleared from) the ring before this window\n` : "";
-    return header + this.Entries.map((entry) => `[${new Date(entry.Ts).toISOString()}] ${entry.Level.toUpperCase().padEnd(8)} ${entry.Message}${entry.Detail ? ` — ${entry.Detail}` : ""}`).join("\n");
+    return header + entries.map((entry) => `[${new Date(entry.Ts).toISOString()}] ${entry.Level.toUpperCase().padEnd(8)} ${entry.Message}${entry.Detail ? ` — ${entry.Detail}` : ""}`).join("\n");
   },
 
-  /** The CSV export (a comment line carries the trim count — CSV readers skip it). */
-  ToCsv(): string {
-    // The header plus rows.
+  /** The CSV export (a comment line carries the trim count — CSV readers skip it). An explicit window exports only those entries (the per-level export path). */
+  ToCsv(slice?: LogEntry[]): string {
+    // The header plus rows (over the given slice or the whole ring — the per-level export path).
+    const entries = slice ?? this.Entries;
     const header = this.DroppedCount ? `# dropped,${this.DroppedCount}\n` : "";
-    const rows = this.Entries.map((entry) => `${new Date(entry.Ts).toISOString()},"${entry.Level}","${entry.Message.replace(/"/g, '""')}","${(entry.Detail || "").replace(/"/g, '""')}"`);
+    const rows = entries.map((entry) => `${new Date(entry.Ts).toISOString()},"${entry.Level}","${entry.Message.replace(/"/g, '""')}","${(entry.Detail || "").replace(/"/g, '""')}"`);
     return header + ["timestamp,level,message,detail", ...rows].join("\n");
   },
 
-  /** The JSON export (the trim count rides the document header). */
-  ToJson(): string {
-    // The serialized entries.
-    return JSON.stringify({ _meta: { dropped: this.DroppedCount, entries: this.Entries.length }, entries: this.Entries }, null, 2);
+  /** The JSON export (the trim count rides the document header). An explicit window exports only those entries (the per-level export path). */
+  ToJson(slice?: LogEntry[]): string {
+    // The serialized entries (over the given slice or the whole ring — the per-level export path).
+    const entries = slice ?? this.Entries;
+    return JSON.stringify({ _meta: { dropped: this.DroppedCount, entries: entries.length }, entries }, null, 2);
   },
 };

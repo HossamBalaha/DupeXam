@@ -48,7 +48,18 @@ def probe():
         try:
             with Image.open(os.path.join(ROOT, icon)) as im:
                 frames = getattr(im, "ico", None) or getattr(im, "info", {})
-                rows.append((icon, "ok", f"the ICO opened ({sizes} sizes expected)", f"{im.size}"))
+                # The 256-px largest-entry probe (electron-builder's own gate — the doctor names a degenerate ICO at preflight, not at pack time).
+                import struct as _struct
+                with open(os.path.join(ROOT, icon), "rb") as ico:
+                    head = ico.read(6)
+                    _, _, entries = _struct.unpack("<HHH", head)
+                    largest = 0
+                    for e in range(entries):
+                        w, h = _struct.unpack("<BB", ico.read(2))
+                        ico.seek(14, 1)
+                        largest = max(largest, w or 256, h or 256)
+                ok256 = icon != "public/icon.ico" or largest >= 256
+                rows.append((icon, "ok" if ok256 else "failed", f"the ICO opened ({sizes} sizes expected; largest entry {largest}px)", f"{im.size}" if ok256 else f"largest entry {largest}px < 256 — regenerate with gen-favicons.py"))
         except Exception as error:  # noqa: BLE001 — the doctor reports, never throws
             rows.append((icon, "missing", "the ICO failed to open — regenerate with gen-favicons.py", str(error)))
     for png in ["public/splash-logo.png", "public/maskable-192x192.png", "public/maskable-512x512.png", "public/og-image.png"]:

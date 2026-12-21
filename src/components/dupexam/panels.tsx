@@ -3,7 +3,7 @@
 /** The output panel surfaces: the live log tail (with search, export and per-line right-click context menus) — the operations history moved to the shared dialog body in dialogs.tsx. */
 import * as React from "react";
 import { useIde } from "@/components/dupexam/ide-state";
-import { Logger, type LogEntry } from "@/lib/dupexam/logger";
+import { Logger, LOG_LEVELS, type LogEntry } from "@/lib/dupexam/logger";
 import { Download, ClipboardCopy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -134,9 +134,11 @@ export function LevelChips({ chipFloor, onChipFloorChange }: { chipFloor: number
 /** The shared log export toolbar trio (TXT / CSV / JSON) — ONE definition for the panel and the modal (the old pair duplicated the whole block). */
 function LogExportButtons({ onExported }: { onExported(kind: "txt" | "csv" | "json"): void }) {
   // The export trigger (the shared download helper).
-  const exportAs = (kind: "txt" | "csv" | "json") => () => {
+  // The export trigger (the shared download helper). An optional level floor exports ONLY that severity and above — the diagnostics slice, without the debug noise (the level floor uses the logger's own numeric ordering).
+  const exportAs = (kind: "txt" | "csv" | "json", minLevel?: "debug" | "info" | "warn" | "error") => () => {
     const stamp = new Date().toISOString().slice(0, 10);
-    const text = kind === "txt" ? Logger.ToText() : kind === "csv" ? Logger.ToCsv() : Logger.ToJson();
+    const clipped = minLevel ? Logger.Entries.filter((entry) => (LOG_LEVELS[entry.Level] ?? 0) >= LOG_LEVELS[minLevel]) : undefined;
+    const text = kind === "txt" ? Logger.ToText(clipped) : kind === "csv" ? Logger.ToCsv(clipped) : kind === "json" ? Logger.ToJson(clipped) : "";
     const blob = new Blob([text], { type: kind === "json" ? "application/json" : "text/plain" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -159,6 +161,9 @@ function LogExportButtons({ onExported }: { onExported(kind: "txt" | "csv" | "js
       </Button>
       <Button variant="outline" size="sm" className="h-7 text-xs" onClick={exportAs("json")} title="Export the live window as JSON">
         <Download className="size-3.5" /> JSON
+      </Button>
+      <Button variant="outline" size="sm" className="h-7 text-xs" onClick={exportAs("txt", "warn")} title="Export only warn/error/critical entries as text — the diagnostics slice, without the debug noise">
+        <Download className="size-3.5" /> WARN+
       </Button>
     </>
  );

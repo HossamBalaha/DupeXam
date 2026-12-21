@@ -18,7 +18,7 @@ DupeXam is local-first: this page documents what never leaves your machine — f
 
 The application is fully self-contained: no CDN, no fonts, no network calls of any kind about your files or your actions inside the workbench. The service worker caches the page itself for offline use when hosted over http(s).
 
-One honest exception lives at the SITE level, not the app level: the hosted pages (the GitHub Pages site and the landing/download pages it serves) carry a Google Tag Manager measurement tag (`GTM-K56HXBJ6`) so site visits can be counted. It loads `googletagmanager.com`'s script and talks to Google's analytics endpoints — those two origins are the ONLY outbound script/connect allowances the page's CSP carries. The tag sees the site's pages (URLs, referrers, browser basics); it never sees, and can never see, anything the workbench reads from your folders — file contents, paths, sizes, digests and results never leave the page, exactly as the table below states. If you run the desktop app or host the export yourself, the tag rides along in the page but the same CSP-scoped, file-blind rule applies: no file data, ever.
+One honest exception lives at the SITE level, not the app level: the hosted pages (the GitHub Pages landing and download pages) can carry a Google Tag Manager measurement tag (`GTM-K56HXBJ6`) so site visits can be counted — but the tag loads ONLY after you answer the consent banner and choose Allow; a Decline (or no answer) loads zero third-party scripts and sets no measurement cookies for the whole visit. The tag then loads `googletagmanager.com`'s script and talks to Google's analytics endpoints — those two origins are the ONLY outbound script/connect allowances the page's CSP carries. The measurement runs on the lawful basis of the visitor's CONSENT (GDPR Art. 6(1)(a)) — granted through the banner, withdrawable any time through the same choice, and honored for a year on this device. The tag sees the site's pages (URLs, referrers, browser basics); it never sees, and can never see, anything the workbench reads from your folders — file contents, paths, sizes, digests and results never leave the page, exactly as the table below states. The tag ships ONLY in the official GitHub Pages build: the measurement flag is compile-time gated (`NEXT_PUBLIC_SITE_MEASUREMENT`), so the desktop app, every self-built artifact (`bun run build`), and the `/ide/` workbench route carry no third-party script by construction. The `/ide/` workbench page mounts no consent banner and no tag at all — the measurement surface is the marketing pages only.
 
 ## Where every byte lives
 
@@ -30,7 +30,7 @@ One honest exception lives at the SITE level, not the app level: the hosted page
 | Sessions, operation history, scan checkpoints, manifest copies | IndexedDB (`DupeXam`) | No |
 | Recovery manifests, operation logs | Folders you picked on disk | No |
 | The page itself | The service worker cache (http/https hosting) | Fetched once from your origin |
-| Site visit counts | The Google Tag Manager tag (`GTM-K56HXBJ6`) on the hosted pages | URLs/referrers/browser basics only — never any file data |
+| Site visit counts | The Google Tag Manager tag (`GTM-K56HXBJ6`) on the hosted marketing pages, only after an explicit Allow | URLs/referrers/browser basics only — never any file data |
 
 ```mermaid
 flowchart LR

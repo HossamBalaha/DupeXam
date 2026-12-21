@@ -13,7 +13,17 @@ import { THEMES, AllThemes, FindTheme, LoadCustomTheme, SaveCustomTheme, ClearCu
 import { STRATEGIES, STRATEGY_CATEGORIES } from "@/lib/dupexam/selector";
 import { DownloadText } from "@/lib/dupexam/utils";
 import { HASH_ALGORITHMS, FindHashAlgo, HashAlgoHint, HashAlgoChips } from "@/lib/dupexam/hash-algos";
+
+/** The row-label context — every Switch inside a Row announces the row's own name to screen readers (the audit C-3 fix: the switch control itself carries the label, so a screen reader says "High contrast" instead of "toggle"). */
+const RowLabelContext = React.createContext<string>("");
+
+/** The row-aware Switch: reads the enclosing Row's label and carries it as the aria-label the control itself announces. */
+function LabeledSwitch(props: React.ComponentProps<typeof Switch>) {
+  const label = React.useContext(RowLabelContext);
+  return <Switch aria-label={label || undefined} {...props} />;
+}
 import { MultiPickField, EXCLUDE_ITEMS } from "@/components/dupexam/scan-view";
+import { LOCALE_PACKS } from "@/lib/dupexam/strings";
 import type { Settings } from "@/lib/dupexam/settings";
 import { WIZARD_DONE_KEY } from "@/lib/dupexam/config";
 import { Download, RotateCcw, Search, Upload, Save, HardDriveDownload, Palette, Accessibility, SlidersHorizontal, Gauge, FolderSearch, Bell, Database, ListTree, Wand2, Trash2, CornerDownLeft, Monitor, Boxes } from "lucide-react";
@@ -27,6 +37,7 @@ function Row({ label, hint, keywords, wide, id, children }: { label: string; hin
   // The row layout (data-row-label powers the legacy per-tab filter).
   if (wide) {
     return (
+      <RowLabelContext.Provider value={label}>
       <div id={id} className={`flex flex-col gap-2 ${shell}`} data-settings-row data-row-label={`${label} ${hint ?? ""} ${keywords ?? ""}`}>
         <div className="min-w-0">
           <div className="text-sm font-medium">{label}</div>
@@ -34,9 +45,11 @@ function Row({ label, hint, keywords, wide, id, children }: { label: string; hin
         </div>
         <div className="w-full">{children}</div>
       </div>
+      </RowLabelContext.Provider>
  );
   }
   return (
+    <RowLabelContext.Provider value={label}>
     <div id={id} className={`flex items-center gap-3 ${shell}`} data-settings-row data-row-label={`${label} ${hint ?? ""} ${keywords ?? ""}`}>
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium">{label}</div>
@@ -44,6 +57,7 @@ function Row({ label, hint, keywords, wide, id, children }: { label: string; hin
       </div>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
+    </RowLabelContext.Provider>
  );
 }
 
@@ -247,6 +261,7 @@ function BuildSettingsIndex(strategyLabelOf: (id: string) => string, themeLabelO
     { key: "focus-indicators", tab: "accessibility", label: "Focus indicators", keywords: "focus ring outline indicators a11y", valueFrom: (s) => (s.a11y.focusIndicators ? "On" : "Off") },
     { key: "menu-tooltips", tab: "interface", label: "Menu tooltips", keywords: "tooltip menu title hint menubar", hint: "The title hints on the menu-bar triggers (File, Edit, View…)", valueFrom: (s) => (s.ui.menuTooltips ? "On" : "Off") },
     { key: "hint-tooltips", tab: "interface", label: "Hint tooltips", keywords: "tooltip hint hover quick actions", hint: "The hover cards on the toolbar icon buttons and the menu items", valueFrom: (s) => (s.ui.hintTooltips ? "On" : "Off") },
+    { key: "interface-locale", tab: "interface", label: "Interface language", keywords: "language locale i18n spanish french german", hint: "The menubar, the sidebar and the dialog titles render in this locale", valueFrom: (s) => LOCALE_PACKS.find((pack) => pack.Id === s.ui.interfaceLocale)?.Label ?? "English" },
     { key: "toasts", tab: "notifications", label: "Toasts", keywords: "toast notifications corner", hint: "The corner notification cards (turning this off silences non-critical toasts)", valueFrom: (s) => (s.notifications.toasts ? "On" : "Off") },
     { key: "toast-duration", tab: "notifications", label: "Toast duration", keywords: "toast duration dismiss notification card", hint: "How long a notification card stays on screen", valueFrom: (s) => s.ui.toastDuration },
     { key: "clipboard-capacity", tab: "interface", label: "Clipboard history", keywords: "clipboard ring history capacity copies", hint: "How many copied texts the ring keeps", valueFrom: (s) => `${s.ui.clipboardCapacity.toLocaleString()} entries` },
@@ -272,15 +287,18 @@ function BuildSettingsIndex(strategyLabelOf: (id: string) => string, themeLabelO
     { key: "similar", tab: "scan", label: "Similar matching", keywords: "similar fuzzy near duplicate", hint: "Fuzzy pairs after exact grouping — their wasted bytes are ESTIMATES (marked with ~)", valueFrom: (s) => (s.scan.similar ? "On" : "Off") },
     { key: "score-min", tab: "scan", label: "Minimum similar score", keywords: "score similar threshold", hint: "0–100 (clamped on write)", valueFrom: (s) => String(s.scan.scoreMin) },
     { key: "time-horizon", tab: "scan", label: "Time-similarity horizon", keywords: "time horizon similar days window", hint: "The similar-matching time window in days", valueFrom: (s) => `${s.scan.timeHorizonDays} days` },
+    { key: "perceptual-bias", tab: "scan", label: "Perceptual bias", keywords: "perceptual bias dhash image visual weight slider similar blend", hint: "The similar-matching blend: 0 leans on name/size metadata, 50 is the default, 100 lets the image dHash signal dominate", valueFrom: (s) => `${s.scan.perceptualBias} / 100` },
     { key: "verify-bytes", tab: "scan", label: "Byte verification", keywords: "verify bytes compare", hint: "Compare full bytes before reporting exact groups", valueFrom: (s) => (s.scan.verifyBytes ? "On" : "Off") },
     { key: "zip-deflate", tab: "scan", label: "Compress the ZIP export", keywords: "zip deflate compress export archive", hint: "DEFLATE through CompressionStream when available; store-only otherwise", valueFrom: (s) => (s.scan.zipDeflate ? "On" : "Off") },
     { key: "dry-run", tab: "scan", label: "Dry run by default", keywords: "dry run safe preview default", hint: "The disposition wizards open with the dry-run toggle pre-checked", valueFrom: (s) => (s.scan.dryRunDefault ? "On" : "Off") },
+    { key: "ephemeral-scan", tab: "scan", label: "Ephemeral scan mode", keywords: "ephemeral incognito privacy trace persist cache checkpoint session", hint: "Skip every persistent write a scan causes — no digest-cache entries, no checkpoints, no session snapshots", valueFrom: (s) => (s.scan.ephemeralScan ? "On" : "Off") },
     { key: "sound", tab: "notifications", label: "Sound", keywords: "sound audio chime", hint: "Plays a short chime on scan completion and dispositions", valueFrom: (s) => (s.notifications.sound ? "On" : "Off") },
     { key: "chime-set", tab: "notifications", label: "Chime set", keywords: "chime theme set gentle alert classic", hint: "The chime flavor when sound is on", valueFrom: (s) => s.notifications.soundTheme },
     { key: "voice", tab: "notifications", label: "Voice announcements", keywords: "voice speech announce", hint: "Speaks the completion summary (Web Speech API)", valueFrom: (s) => (s.notifications.voice ? "On" : "Off") },
     { key: "voice-kind", tab: "notifications", label: "Voice kind", keywords: "voice speech gender male female browser", valueFrom: (s) => s.notifications.voiceKind },
     { key: "voice-speed", tab: "notifications", label: "Voice speed", keywords: "voice speech rate slow fast", valueFrom: (s) => s.notifications.voiceSpeed },
-    { key: "log-level", tab: "data", label: "Log level floor", keywords: "log level debug warn error", hint: "Entries below this level are hidden in the Log view", valueFrom: (s) => s.logs.level },
+        { key: "webhook-url", tab: "data", label: "Scan-summary webhook", keywords: "webhook dashboard home-lab integration loopback scan summary post", hint: "One loopback POST of the scan summary when a scan completes (empty = never posts; only http://127.0.0.1, http://localhost or http://[::1] URLs are accepted, verified at post time)", valueFrom: (s) => s.integrations.webhookUrl || "Off (empty)" },
+{ key: "log-level", tab: "data", label: "Log level floor", keywords: "log level debug warn error", hint: "Entries below this level are hidden in the Log view", valueFrom: (s) => s.logs.level },
     { key: "log-capacity", tab: "data", label: "Log capacity", keywords: "log capacity ring buffer max entries", hint: "Entries kept in the ring buffer", valueFrom: (s) => s.logs.maxEntries.toLocaleString() },
     { key: "autoscroll", tab: "data", label: "Autoscroll the log", keywords: "autoscroll log tail follow", valueFrom: (s) => (s.logs.autoscroll ? "On" : "Off") },
     { key: "history", tab: "data", label: "Operation history", keywords: "operations history audit indexeddb", hint: "Move/Trash/Delete/Restore records live in IndexedDB on this machine", valueFrom: () => "IndexedDB" },
@@ -307,7 +325,7 @@ function SettingsSkeleton() {
   return (
     <div className="flex min-h-0 flex-1 animate-pulse" role="status" aria-label="Loading settings">
       {/* The rail-shaped column. */}
-      <div className="flex w-52 shrink-0 flex-col gap-2 border-r p-3">
+      <div className="flex w-full sm:w-52 shrink-0 flex-col gap-2 border-r p-3">
         {TABS.map((id) => (
           <div key={id} className="h-8 rounded bg-[var(--surface-hover)]" />
  ))}
@@ -544,7 +562,7 @@ export function SettingsDialog() {
     const map: Record<Tab, { id: string; label: string }[]> = {
       appearance: [{ id: "appearance-sec-theme", label: "Theme" }, { id: "appearance-sec-type", label: "Type & density" }],
       accessibility: [{ id: "accessibility-sec-visual", label: "Visual" }, { id: "accessibility-sec-motion", label: "Interaction" }],
-      interface: [{ id: "interface-sec-tooltips", label: "Tooltips" }, { id: "interface-sec-notifications", label: "Cards & history" }],
+      interface: [{ id: "interface-sec-tooltips", label: "Tooltips" }, { id: "interface-sec-language", label: "Language" }, { id: "interface-sec-notifications", label: "Cards & history" }],
       behavior: [{ id: "behavior-sec-actions", label: "Actions" }],
       performance: [{ id: "performance-sec-workers", label: "Hashing" }],
       scan: [{ id: "scan-sec-filters", label: "Filters" }, { id: "scan-sec-matching", label: "Matching" }],
@@ -746,49 +764,54 @@ export function SettingsDialog() {
                   <TabsContent value="accessibility" className="mt-0 self-start">
                     <Section id="accessibility-sec-visual" title="Visual">
                       <Row id="setting-row-contrast" label="High contrast">
-                        <Switch checked={settings.a11y.highContrast} onCheckedChange={(checked) => a11y({ highContrast: checked })} />
+                        <LabeledSwitch checked={settings.a11y.highContrast} onCheckedChange={(checked) => a11y({ highContrast: checked })} />
                       </Row>
                       <Row id="setting-row-color-blind" label="Color-blind mode">
                         <Pick value={settings.a11y.colorBlindMode} onChange={(value) => a11y({ colorBlindMode: value })} options={[{ value: "none", label: "None" }, { value: "deuteranopia", label: "Deuteranopia" }, { value: "protanopia", label: "Protanopia" }, { value: "tritanopia", label: "Tritanopia" }]} />
                       </Row>
                       <Row id="setting-row-mute-colors" label="Mute colors">
-                        <Switch checked={settings.a11y.muteColors} onCheckedChange={(checked) => a11y({ muteColors: checked })} />
+                        <LabeledSwitch checked={settings.a11y.muteColors} onCheckedChange={(checked) => a11y({ muteColors: checked })} />
                       </Row>
                       <Row id="setting-row-reading-comfort" label="Reading comfort tint">
-                        <Switch checked={settings.a11y.readingComfort} onCheckedChange={(checked) => a11y({ readingComfort: checked })} />
+                        <LabeledSwitch checked={settings.a11y.readingComfort} onCheckedChange={(checked) => a11y({ readingComfort: checked })} />
                       </Row>
                       <Row id="setting-row-dyslexia" label="Dyslexia-friendly font">
-                        <Switch checked={settings.a11y.dyslexiaFont} onCheckedChange={(checked) => a11y({ dyslexiaFont: checked })} />
+                        <LabeledSwitch checked={settings.a11y.dyslexiaFont} onCheckedChange={(checked) => a11y({ dyslexiaFont: checked })} />
                       </Row>
                       <Row id="setting-row-align-numbers" label="Aligned numbers" hint="Tabular figures in tables">
-                        <Switch checked={settings.a11y.alignNumbers} onCheckedChange={(checked) => a11y({ alignNumbers: checked })} />
+                        <LabeledSwitch checked={settings.a11y.alignNumbers} onCheckedChange={(checked) => a11y({ alignNumbers: checked })} />
                       </Row>
                     </Section>
                     <Section id="accessibility-sec-motion" title="Interaction">
                       <Row id="setting-row-reduce-motion" label="Reduce motion">
-                        <Switch checked={settings.a11y.reduceMotion} onCheckedChange={(checked) => a11y({ reduceMotion: checked })} />
+                        <LabeledSwitch checked={settings.a11y.reduceMotion} onCheckedChange={(checked) => a11y({ reduceMotion: checked })} />
                       </Row>
                       <Row id="setting-row-large-targets" label="Large click targets" hint="Minimum 44px hit areas">
-                        <Switch checked={settings.a11y.largeTargets} onCheckedChange={(checked) => a11y({ largeTargets: checked })} />
+                        <LabeledSwitch checked={settings.a11y.largeTargets} onCheckedChange={(checked) => a11y({ largeTargets: checked })} />
                       </Row>
                       <Row id="setting-row-underline-links" label="Underline links">
-                        <Switch checked={settings.a11y.underlineLinks} onCheckedChange={(checked) => a11y({ underlineLinks: checked })} />
+                        <LabeledSwitch checked={settings.a11y.underlineLinks} onCheckedChange={(checked) => a11y({ underlineLinks: checked })} />
                       </Row>
                       <Row id="setting-row-readable-spacing" label="Readable spacing">
-                        <Switch checked={settings.a11y.readableSpacing} onCheckedChange={(checked) => a11y({ readableSpacing: checked })} />
+                        <LabeledSwitch checked={settings.a11y.readableSpacing} onCheckedChange={(checked) => a11y({ readableSpacing: checked })} />
                       </Row>
                       <Row id="setting-row-focus-indicators" label="Focus indicators">
-                        <Switch checked={settings.a11y.focusIndicators} onCheckedChange={(checked) => a11y({ focusIndicators: checked })} />
+                        <LabeledSwitch checked={settings.a11y.focusIndicators} onCheckedChange={(checked) => a11y({ focusIndicators: checked })} />
                       </Row>
                     </Section>
                   </TabsContent>
                   <TabsContent value="interface" className="mt-0 self-start">
                     <Section id="interface-sec-tooltips" title="Tooltips">
                       <Row id="setting-row-menu-tooltips" label="Menu tooltips" hint="The title hints on the menu-bar triggers (File, Edit, View…)" keywords="tooltip menu title hint menubar">
-                        <Switch checked={settings.ui.menuTooltips} onCheckedChange={(checked) => ui({ menuTooltips: checked })} />
+                        <LabeledSwitch checked={settings.ui.menuTooltips} onCheckedChange={(checked) => ui({ menuTooltips: checked })} />
                       </Row>
                       <Row id="setting-row-hint-tooltips" label="Hint tooltips" hint="The hover cards on the toolbar icon buttons and the menu items" keywords="tooltip hint hover quick actions">
-                        <Switch checked={settings.ui.hintTooltips} onCheckedChange={(checked) => ui({ hintTooltips: checked })} />
+                        <LabeledSwitch checked={settings.ui.hintTooltips} onCheckedChange={(checked) => ui({ hintTooltips: checked })} />
+                      </Row>
+                    </Section>
+                    <Section id="interface-sec-language" title="Language">
+                      <Row id="setting-row-interface-locale" label="Interface language" hint="The menubar, the sidebar and the dialog titles render in this locale (the phased translation — every string the pack omits falls back to English; the engine's reports stay English-first)" keywords="language locale i18n spanish french german español français deutsch interface">
+                        <Pick value={settings.ui.interfaceLocale} ariaLabel="Interface language" options={LOCALE_PACKS.map((pack) => ({ value: pack.Id, label: pack.Label }))} onChange={(value) => ui({ interfaceLocale: value })} />
                       </Row>
                     </Section>
                     <Section id="interface-sec-notifications" title="Cards & history">
@@ -796,10 +819,10 @@ export function SettingsDialog() {
                         <Segmented value={(["5", "10", "25"] as const).includes(String(settings.ui.clipboardCapacity) as "5" | "10" | "25") ? String(settings.ui.clipboardCapacity) as "5" | "10" | "25" : "10"} onChange={(value) => ui({ clipboardCapacity: Number(value) as 5 | 10 | 25 })} ariaLabel="Clipboard history capacity" options={[{ value: "5", label: "5" }, { value: "10", label: "10" }, { value: "25", label: "25" }]} />
                       </Row>
                       <Row id="setting-row-confirm-log-clear" label="Confirm log clear" hint="A confirmation before the log window is emptied" keywords="log clear confirm">
-                        <Switch checked={settings.ui.confirmLogClear} onCheckedChange={(checked) => ui({ confirmLogClear: checked })} />
+                        <LabeledSwitch checked={settings.ui.confirmLogClear} onCheckedChange={(checked) => ui({ confirmLogClear: checked })} />
                       </Row>
                       <Row id="setting-row-jump-to-results" label="Jump to results on finish" hint="Switch to the Results tab when a scan completes" keywords="results tab switch jump scan finish">
-                        <Switch checked={settings.ui.jumpToResults} onCheckedChange={(checked) => ui({ jumpToResults: checked })} />
+                        <LabeledSwitch checked={settings.ui.jumpToResults} onCheckedChange={(checked) => ui({ jumpToResults: checked })} />
                       </Row>
                     </Section>
                   </TabsContent>
@@ -812,7 +835,7 @@ export function SettingsDialog() {
                         <Segmented value={settings.behavior.doubleClickAction} onChange={(value) => ide.UpdateSettings({ behavior: { ...settings.behavior, doubleClickAction: value } })} ariaLabel="Double-click action" options={[{ value: "Expand", label: "Expand group" }, { value: "Select", label: "Select member" }]} />
                       </Row>
                       <Row id="setting-row-ask-before-leaving" label="Warn before leaving" hint="A confirmation guard on navigation with pending selection">
-                        <Switch checked={settings.behavior.askBeforeLeaving} onCheckedChange={(checked) => ide.UpdateSettings({ behavior: { ...settings.behavior, askBeforeLeaving: checked } })} />
+                        <LabeledSwitch checked={settings.behavior.askBeforeLeaving} onCheckedChange={(checked) => ide.UpdateSettings({ behavior: { ...settings.behavior, askBeforeLeaving: checked } })} />
                       </Row>
                     </Section>
                   </TabsContent>
@@ -865,7 +888,7 @@ export function SettingsDialog() {
                         </div>
                       </Row>
                       <Row id="setting-row-fast-intermediate" label="Fast intermediate tier" hint="Quick-colliding candidates hash fully under xxHash64 first; only xxHash64-identical sets reach the confirming SHA-256" keywords="fast intermediate xxhash tier huge trees">
-                        <Switch checked={settings.performance.fastIntermediate} onCheckedChange={(checked) => ide.UpdateSettings({ performance: { ...settings.performance, fastIntermediate: checked } })} />
+                        <LabeledSwitch checked={settings.performance.fastIntermediate} onCheckedChange={(checked) => ide.UpdateSettings({ performance: { ...settings.performance, fastIntermediate: checked } })} />
                       </Row>
                       <Row id="setting-row-digest-cache" label="Persistent digest cache" hint="The cross-session checksum and SHA-256 dictionary: every computed digest is remembered by its file path, and a re-scan of an unchanged file — the same path, the same size AND the same mtime — reuses it instead of re-reading the bytes. A changed file re-hashes as if never cached, and the byte-verification stage always reads real bytes" keywords="digest cache checksum sha sha256 xxhash dictionary faster rerun validation persistent remember" wide>
                         <div className="w-full space-y-2">
@@ -890,10 +913,10 @@ export function SettingsDialog() {
                         <Input value={settings.scan.minSize} onChange={(event) => ide.UpdateSettings({ scan: { ...settings.scan, minSize: event.target.value } })} className="h-8 w-28" aria-label="Minimum size floor" />
                       </Row>
                       <Row id="setting-row-skip-hidden" label="Skip hidden files" hint="Dot-prefixed names AND hidden directories (.git, .cache) are pruned whole" keywords="hidden dot git cache">
-                        <Switch checked={settings.scan.skipHidden} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, skipHidden: checked } })} />
+                        <LabeledSwitch checked={settings.scan.skipHidden} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, skipHidden: checked } })} />
                       </Row>
                       <Row id="setting-row-skip-zero" label="Skip zero-byte files">
-                        <Switch checked={settings.scan.skipZero} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, skipZero: checked } })} />
+                        <LabeledSwitch checked={settings.scan.skipZero} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, skipZero: checked } })} />
                       </Row>
                       <Row id="setting-row-exclude" label="Default exclude pattern" hint="Glob-style, comma-separated; a plain name matches a whole folder or file name; root:pattern targets one root" keywords="exclude pattern ignore skip node_modules" wide>
                         <MultiPickField value={settings.scan.defaultExclude} items={EXCLUDE_ITEMS} allLabel="Clears every exclusion tick — new scans skip nothing" placeholder="{node_modules,.git}" ariaLabel="Default exclude pattern" onCommit={(next) => ide.UpdateSettings({ scan: { ...settings.scan, defaultExclude: next } })} />
@@ -904,7 +927,7 @@ export function SettingsDialog() {
                     </Section>
                     <Section id="scan-sec-matching" title="Matching">
                       <Row id="setting-row-similar" label="Similar matching" hint="Fuzzy pairs after exact grouping — their wasted bytes are ESTIMATES (marked with ~)" keywords="similar fuzzy near duplicate">
-                        <Switch checked={settings.scan.similar} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, similar: checked } })} />
+                        <LabeledSwitch checked={settings.scan.similar} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, similar: checked } })} />
                       </Row>
                       <Row id="setting-row-score-min" label="Minimum similar score" hint="0–100 (clamped on write)" keywords="score similar threshold">
                         <NumberField value={settings.scan.scoreMin} min={0} max={100} onCommit={(value) => ide.UpdateSettings({ scan: { ...settings.scan, scoreMin: value } })} ariaLabel="Minimum similar score" className="h-8 w-24" />
@@ -912,14 +935,23 @@ export function SettingsDialog() {
                       <Row id="setting-row-time-horizon" label="Time-similarity horizon" hint="The similar-matching time window in days (1–3650, clamped on write)" keywords="time horizon similar days window">
                         <NumberField value={settings.scan.timeHorizonDays} min={1} max={3650} onCommit={(value) => ide.UpdateSettings({ scan: { ...settings.scan, timeHorizonDays: value } })} ariaLabel="Time-similarity horizon in days" className="h-8 w-24" />
                       </Row>
+                      <Row id="setting-row-perceptual-bias" label="Perceptual bias" hint="The similar-matching blend: 0 leans on name/size metadata, 50 is the default, 100 lets the image dHash signal dominate (text corpora keep a metadata floor — the blend never collapses to pixels alone; applies to the NEXT scan, clamped on write)" keywords="perceptual bias dhash image visual weight slider similar blend">
+                        <div className="flex items-center gap-3">
+                          <input type="range" min={0} max={100} step={5} value={settings.scan.perceptualBias} aria-label="Perceptual bias (0 metadata, 100 pixels)" className="h-8 w-36 accent-[var(--accent)]" onChange={(event) => ide.UpdateSettings({ scan: { ...settings.scan, perceptualBias: Number(event.currentTarget.value) } })} />
+                          <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]" aria-hidden="true">{settings.scan.perceptualBias}</span>
+                        </div>
+                      </Row>
                       <Row id="setting-row-verify-bytes" label="Byte verification" hint="Compare full bytes before reporting exact groups" keywords="verify bytes compare">
-                        <Switch checked={settings.scan.verifyBytes} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, verifyBytes: checked } })} />
+                        <LabeledSwitch checked={settings.scan.verifyBytes} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, verifyBytes: checked } })} />
                       </Row>
                       <Row id="setting-row-zip-deflate" label="Compress the ZIP export" hint={`DEFLATE through the browser's CompressionStream when available (${typeof CompressionStream === "function" ? "supported here" : "not supported here"}); store-only otherwise`} keywords="zip deflate compress export archive">
-                        <Switch checked={settings.scan.zipDeflate} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, zipDeflate: checked } })} />
+                        <LabeledSwitch checked={settings.scan.zipDeflate} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, zipDeflate: checked } })} />
                       </Row>
                       <Row id="setting-row-dry-run" label="Dry run by default" hint="The disposition wizards open with the dry-run toggle pre-checked" keywords="dry run safe preview default">
-                        <Switch checked={settings.scan.dryRunDefault} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, dryRunDefault: checked } })} />
+                        <LabeledSwitch checked={settings.scan.dryRunDefault} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, dryRunDefault: checked } })} />
+                      </Row>
+                      <Row id="setting-row-ephemeral-scan" label="Ephemeral scan mode" hint="Skip every persistent write a scan causes — no digest-cache entries, no scan checkpoints, no session snapshots; nothing about the scanned tree remains in storage after the app closes. Recovery manifests for dispositions you explicitly run are still written (data safety outranks the preference)" keywords="ephemeral incognito privacy trace persist cache checkpoint session">
+                        <LabeledSwitch checked={settings.scan.ephemeralScan} onCheckedChange={(checked) => ide.UpdateSettings({ scan: { ...settings.scan, ephemeralScan: checked } })} />
                       </Row>
                     </Section>
                   </TabsContent>
@@ -954,20 +986,20 @@ export function SettingsDialog() {
                         <Segmented value={settings.organization.conflictPolicy} onChange={(value) => ide.UpdateSettings({ organization: { ...settings.organization, conflictPolicy: value } })} ariaLabel="The organizer's name-conflict policy" options={[{ value: "suffix", label: "Suffix", hint: "name (1).ext" }, { value: "skip", label: "Skip", hint: "stays put" }, { value: "overwrite", label: "Overwrite", hint: "destination wins" }]} />
                       </Row>
                       <Row id="setting-row-org-dry-run" label="Dry run by default" hint="The organizer dialog opens with the dry-run toggle pre-checked" keywords="organizer dry run safe preview default">
-                        <Switch checked={settings.organization.dryRunDefault} onCheckedChange={(checked) => ide.UpdateSettings({ organization: { ...settings.organization, dryRunDefault: checked } })} />
+                        <LabeledSwitch checked={settings.organization.dryRunDefault} onCheckedChange={(checked) => ide.UpdateSettings({ organization: { ...settings.organization, dryRunDefault: checked } })} />
                       </Row>
                     </Section>
                   </TabsContent>
                   <TabsContent value="notifications" className="mt-0 self-start">
                     <Section id="notifications-sec-channels" title="Channels">
                       <Row id="setting-row-toasts" label="Toasts" hint="The corner notification cards (turning this off silences non-critical toasts)" keywords="toast notifications corner">
-                        <Switch checked={settings.notifications.toasts} onCheckedChange={(checked) => ide.UpdateSettings({ notifications: { ...settings.notifications, toasts: checked } })} />
+                        <LabeledSwitch checked={settings.notifications.toasts} onCheckedChange={(checked) => ide.UpdateSettings({ notifications: { ...settings.notifications, toasts: checked } })} />
                       </Row>
                       <Row id="setting-row-toast-duration" label="Toast duration" hint="How long a notification card stays on screen (the Toasts switch above gates the cards themselves)" keywords="toast duration dismiss notification card">
                         <Segmented value={settings.ui.toastDuration} onChange={(value) => ui({ toastDuration: value })} ariaLabel="Toast duration" options={[{ value: "short", label: "Short", hint: "2.6s" }, { value: "normal", label: "Normal", hint: "5.2s" }, { value: "long", label: "Long", hint: "9s" }]} />
                       </Row>
                       <Row id="setting-row-sound" label="Sound" hint="Plays a short chime on scan completion and dispositions" keywords="sound audio chime">
-                        <Switch checked={settings.notifications.sound} onCheckedChange={(checked) => ide.UpdateSettings({ notifications: { ...settings.notifications, sound: checked } })} />
+                        <LabeledSwitch checked={settings.notifications.sound} onCheckedChange={(checked) => ide.UpdateSettings({ notifications: { ...settings.notifications, sound: checked } })} />
                       </Row>
                       <Row id="setting-row-chime-set" label="Chime set" hint="The chime flavor when sound is on" keywords="chime theme set gentle alert classic">
                         <Segmented value={settings.notifications.soundTheme} onChange={(value) => ide.UpdateSettings({ notifications: { ...settings.notifications, soundTheme: value } })} ariaLabel="Chime set" options={[{ value: "classic", label: "Classic", hint: "The two-tone sine" }, { value: "gentle", label: "Gentle", hint: "A soft triad" }, { value: "alert", label: "Alert", hint: "A brisk square pulse" }]} />
@@ -975,7 +1007,7 @@ export function SettingsDialog() {
                     </Section>
                     <Section id="notifications-sec-voice" title="Voice">
                       <Row id="setting-row-voice" label="Voice announcements" hint="Speaks the completion summary (Web Speech API)" keywords="voice speech announce">
-                        <Switch checked={settings.notifications.voice} onCheckedChange={(checked) => ide.UpdateSettings({ notifications: { ...settings.notifications, voice: checked } })} />
+                        <LabeledSwitch checked={settings.notifications.voice} onCheckedChange={(checked) => ide.UpdateSettings({ notifications: { ...settings.notifications, voice: checked } })} />
                       </Row>
                       <Row id="setting-row-voice-kind" label="Voice kind">
                         <Segmented value={settings.notifications.voiceKind} onChange={(value) => ide.UpdateSettings({ notifications: { ...settings.notifications, voiceKind: value } })} ariaLabel="Voice kind" options={[{ value: "browser", label: "Browser default" }, { value: "female", label: "Female" }, { value: "male", label: "Male" }]} />
@@ -994,7 +1026,7 @@ export function SettingsDialog() {
                         <NumberField value={settings.logs.maxEntries} min={500} max={20000} onCommit={(value) => ide.UpdateSettings({ logs: { ...settings.logs, maxEntries: value } })} ariaLabel="Log capacity" className="h-8 w-28" />
                       </Row>
                       <Row id="setting-row-autoscroll" label="Autoscroll the log">
-                        <Switch checked={settings.logs.autoscroll} onCheckedChange={(checked) => ide.UpdateSettings({ logs: { ...settings.logs, autoscroll: checked } })} />
+                        <LabeledSwitch checked={settings.logs.autoscroll} onCheckedChange={(checked) => ide.UpdateSettings({ logs: { ...settings.logs, autoscroll: checked } })} />
                       </Row>
                     </Section>
                     <Section id="data-sec-history" title="History">

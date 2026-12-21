@@ -129,8 +129,9 @@ export interface DigestCapture {
 export function CreateDigestCapture(baseline: Map<string, DigestCacheEntry>, roots: ScanRoot[], quickAlgo: string): DigestCapture {
   // The pending batch (path → the merged entry awaiting the next flush).
   const pending = new Map<string, DigestCacheEntry>();
-  // The in-flight flush guard (a mid-scan flush and the final flush never interleave their batches).
+  // The in-flight flush guard (a mid-scan flush and the final flush never interleave their batches) — tracked as the PROMISE so Flush() can chain it instead of polling the boolean.
   let flushing = false;
+  let inFlightFlush: Promise<void> | null = null;
   // The one-shot failure latch (a store that failed once this scan stops retrying every 4000 entries — the cache degrades to memo-only without a warning storm).
   let broken = false;
   // The buffered-batch write (one transaction; the sweep follows).
@@ -151,6 +152,16 @@ export function CreateDigestCapture(baseline: Map<string, DigestCacheEntry>, roo
       broken = true;
       Logger.Warn("The persistent digest cache refused a write — this scan keeps its digests in memory only", String((error as Error)?.message ?? error));
     }
+  };
+  // The tracked mid-scan flush (the promise lands on inFlightFlush so the final Flush chains it — the boolean alone forced the old polling loop).
+  const trackedFlush = (batch: DigestCacheEntry[]): Promise<void> => {
+    flushing = true;
+    const promise = writeBatch(batch).finally(() => {
+      flushing = false;
+      inFlightFlush = null;
+    });
+    inFlightFlush = promise;
+    return promise;
   };
   return {
     Sink(record: FileRecord, kind: "Quick" | "Fast" | "Full", digest: string | null): void {
@@ -180,10 +191,7 @@ export function CreateDigestCapture(baseline: Map<string, DigestCacheEntry>, roo
       if (pending.size >= DIGEST_FLUSH_EVERY && !flushing && !broken) {
         const batch = [...pending.values()];
         pending.clear();
-        flushing = true;
-        void writeBatch(batch).finally(() => {
-          flushing = false;
-        });
+        void trackedFlush(batch);
       }
     },
     Snapshot(): DigestCacheEntry[] {
@@ -195,9 +203,9 @@ export function CreateDigestCapture(baseline: Map<string, DigestCacheEntry>, roo
       if (broken) {
         return;
       }
-      // The drain (a mid-scan flush in flight settles first — its batch already left the buffer).
-      while (flushing) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
+      // The drain (the in-flight mid-scan flush CHAINS its completion promise — the old 25 ms polling loop spun the microtask queue while a slow disk write held the flag, and a write that settled between polls doubled the final batch; the chained promise settles exactly when the in-flight write does).
+      if (inFlightFlush) {
+        await inFlightFlush.catch(() => undefined);
       }
       // The final batch.
       const batch = [...pending.values()];

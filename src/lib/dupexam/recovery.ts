@@ -144,7 +144,9 @@ export const RecoveryEngine = {
       let entryNewRel = entry.NewRelPath;
       let entryStatus = entry.Status;
       if (entryStatus === "Failed" && !entryNewRel) {
-        const originalRoot = rootMap.get(entry.OriginalRootName);
+        // The case-insensitive probe: the grant map is keyed by the granted display name, and a PHOTOS-vs-Photos mismatch must not read as "the original root is gone" (that verdict adopts a same-size twin and duplicates the file — the exact scenario this gate exists to prevent).
+        const matchedKey = [...rootMap.keys()].find((existing) => existing.toLowerCase() === String(entry.OriginalRootName).toLowerCase());
+        const originalRoot = rootMap.get(matchedKey ?? entry.OriginalRootName);
         const originalGone = originalRoot ? (await statFile(originalRoot, entry.OriginalRelPath)) === null : true;
         if (originalGone) {
         const originalName = entry.OriginalRelPath.split("/").pop() ?? "";

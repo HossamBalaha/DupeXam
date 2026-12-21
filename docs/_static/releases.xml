@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>DupeXam release notes</title>
+  <link>https://dupexam.readthedocs.io/en/latest/release-notes/</link>
+  <description>The dated DupeXam releases, fed from CHANGELOG.md.</description>
+  <item>
+    <title>DupeXam 0.3.0</title>
+    <link>https://dupexam.readthedocs.io/en/latest/changelog/0.3.0.html</link>
+    <guid isPermaLink="true">https://dupexam.readthedocs.io/en/latest/changelog/0.3.0.html</guid>
+    <pubDate>Mon, 21 Dec 2026 00:00:00 +0000</pubDate>
+    <description>Compliance, accessibility, and reliability release: a third-party measurement consent gate, the skip-link and reduced-motion accessibility work, missing-file guards across every disposition surface, and a documentation set rewritten against the code.
+
+### Added
+
+- **ZIP64 archive support** — the in-house ZIP writer arms the ZIP64 tier automatically when any count, member size or offset crosses the classic limits (65,535 entries, 4 GiB): the EOCD64 record + locator, the per-entry ZIP64 extra fields, and the 64-bit counts/sizes. Small exports stay byte-identical with the classic layout. The export path audits the tier and its budget note; a Python `zipfile` round-trip test gates the layout (the test&#x27;s extractor validates every member).
+- **Incremental scan resumption** — the quick and full stages persist the EXACT progress cursor to IndexedDB every few seconds (`quick@N`, `full@N` checkpoints): an interrupted scan (crash, reload, force-quit) resumes from the persisted stage offset instead of restarting the stage, and the resume banner names the interrupted stage and the settled item count.
+- **The ambiguous-header heuristic** — the magic dictionary grew to 58 signatures (plus 19 ZIP child labels) (DjVu, the font formats, WOFF, LZ4, Brotli, JPEG XL, RTF, EMF, VHD, registry hives, …), and headers that match NO signature get a deterministic fixed-feature classification (text / UTF-16 text / structured binary / high entropy) surfaced as a hint in the organizer&#x27;s plan notes — never a fabricated cluster label.
+- **The perceptual-bias slider** — Settings ▸ Scan: the similar-matching blend&#x27;s perceptual (dHash) share is user-adjustable 0-100; the blend renormalizes to the same 0-100 scale, and a text corpus keeps a metadata floor so the matcher never collapses to pixels alone.
+- **Three media organizer techniques** — Visual Similarity (the perceptual dHash grid over the thumbnail the fingerprint lane already decodes), Audio Fingerprints (the spectral banding over the head samp</description>
+  </item>
+  <item>
+    <title>DupeXam 0.2.0</title>
+    <link>https://dupexam.readthedocs.io/en/latest/changelog/0.2.0.html</link>
+    <guid isPermaLink="true">https://dupexam.readthedocs.io/en/latest/changelog/0.2.0.html</guid>
+    <pubDate>Sat, 19 Dec 2026 00:00:00 +0000</pubDate>
+    <description>Correctness and reliability release, driven by two field reports (a Windows taskbar progress bar stuck at 80% after a completed scan, and a scan over a folder and its byte-identical copy reporting &quot;no duplicates found&quot;) followed by a full audit of the desktop shell, the engine, the results workbench, the app chrome, and the public site.
+
+### Added
+
+- **Smart File Organizer** — a new eighth menubar menu (Organize) and workbench module that reorganizes a chaotic folder through eighteen deterministic techniques: by type (extension categories plus a 58-signature, evidence-ranked magic-byte dictionary with ZIP refinement and on-demand `.iso` probing), by date (creation via a new native birth-time bridge, modification, and EXIF/ID3/MP4/PDF capture dates with 64 KB tail probes), by content (exact Jaccard, metadata identity, Shannon entropy bands, 64-bit SimHash, 4×4×4 RGB histograms, MinHash-LSH text signatures, Markov stationary profiles), by pattern (regex capture groups), plus a visual rule builder. All analysis runs in the scan&#x27;s worker pool under the same manifest-first recovery contract, with a deterministic plan, dry-run previews, and one-click idempotent undo. A tenth Settings tab (Organization) carries the thresholds and budgets. 45 unit tests cover the mathematical core.
+- **Cluster preview with file drawer** — every file name in a cluster card opens a side drawer with metadata and the head bytes rendered as an image thumbnail, decoded text, or a hex dump; a per-row compare action re-reads both heads and renders a pair-diff strip. Read-only.
+- **Site measurement** — the hosted GitHub Pages pages carry a Google Tag Manager tag (`GTM-K56HXBJ6`) for page-visit counting, injected only when the Pages build sets `NEXT_PUBLIC_SITE_MEASUREMENT`, with the CSP extended to the tag&#x27;s origins. Self-built and desktop builds ship no third-party scripts by construction. See `docs/privacy.md`.
+
+### Changed
+
+- The Smart Organizer moved from per-technique dialogs to a closable work</description>
+  </item>
+  <item>
+    <title>DupeXam 0.1.0</title>
+    <link>https://dupexam.readthedocs.io/en/latest/changelog/0.1.0.html</link>
+    <guid isPermaLink="true">https://dupexam.readthedocs.io/en/latest/changelog/0.1.0.html</guid>
+    <pubDate>Tue, 15 Dec 2026 00:00:00 +0000</pubDate>
+    <description>First public release. DupeXam is a local-first duplicate-file workbench — a Next.js 16 (App Router, Turbopack) application with React 19, strict-mode TypeScript, Tailwind CSS v4, and Radix UI primitives, run with Bun, modeled on the TeXam Studio IDE shell. Scans read only granted folders; nothing leaves the machine.
+
+### Added
+
+**Engine**
+
+- Five-stage pipeline: exact size grouping → size-salted sampled quick checksum (head/middle/tail 64 KB) → optional fast xxHash64 tier → confirming full SHA-256 → duplicate grouping, with byte-by-byte verification on by default and optional scored similar matching after the exact pass.
+- Eight selectable quick-hash algorithms through hash-wasm (xxHash64, xxHash32, xxHash3, CRC-32, MD5, SHA-1, SHA-256 default, BLAKE3) with an in-app facts panel per algorithm.
+- Enumeration-overlap streaming: size-colliding candidates hash while the directory walk still enumerates; &quot;Pre-hashed in walk&quot; accounting on the scan card.
+- GPU acceleration for the quick stage: a WebGPU worker lane implements FIPS 180-4 SHA-256 in WGSL, batched dispatches, digest-identical to the CPU stream, with labeled fallback reasons and a CPU-only fallback path.
+- Auto worker governor (1–32 lanes) with a 1.5 s throughput sampler; least-loaded lane dispatch; a liveness watchdog (per-8 MB progress pings) that only abandons lanes after two minutes of zero progress; an eight-minute whole-lane silence floor.
+- Persistent digest cache in IndexedDB (path + size + mtime validated, 250,000-path cap, oldest-first eviction, mid-scan batch persistence, graceful degradation when writes are refused).
+- Enumeration checkpoints; largest-first quick hashing; cross-root digest memo; transitive similar clustering through union-find with a configurable time horizon (default 180 days); dHash 8×8 perceptual image hashing; a &quot;why did these match?&quot; score decomposition; per-root include patterns; diff-criteria re-run over the hashed tree.
+- 21 keeper strategies in seven categories; selection s</description>
+  </item>
+</channel></rss>

@@ -52,6 +52,27 @@ export const MAGIC_SIGNATURES: MagicSignature[] = [
   { Label: "ISO disk images", At: [[0x8001, [0x43, 0x44, 0x30, 0x30, 0x31]]] },
   { Label: "Linux packages (deb)", At: [[0, [0x21, 0x3c, 0x61, 0x72, 0x63, 0x68, 0x3e]]] },
   { Label: "Adobe Illustrator", At: [[0, [0x25, 0x21, 0x50, 0x53]], [24, [0x41, 0x64, 0x6f, 0x62, 0x65, 0x20, 0x49, 0x6c, 0x6c]]] },
+  { Label: "DjVu documents", At: [[0, [0x41, 0x54, 0x26, 0x54, 0x46, 0x4f, 0x52, 0x4d]], [28, [0x44, 0x4a, 0x56, 0x55]]] },
+  { Label: "TrueType fonts", At: [[0, [0x00, 0x01, 0x00, 0x00]], [4, [0x4f, 0x53, 0x2f, 0x32]]] },
+  { Label: "OpenType fonts (CFF)", At: [[0, [0x4f, 0x54, 0x54, 0x4f]]] },
+  { Label: "WOFF fonts", At: [[0, [0x77, 0x4f, 0x46, 0x46]]] },
+  { Label: "PGP/GPG keys", At: [[0, [0x2d, 0x2d, 0x2d, 0x2d, 0x2d, 0x42, 0x45, 0x47, 0x49, 0x4e, 0x20, 0x50, 0x47, 0x50]]] },
+  { Label: "PGP armored text", At: [[0, [0x2d, 0x2d, 0x2d, 0x2d, 0x2d, 0x42, 0x45, 0x47, 0x49, 0x4e, 0x20]], [11, [0x50, 0x47, 0x50, 0x20, 0x4d, 0x45, 0x53, 0x53, 0x41, 0x47, 0x45]]] },
+  { Label: "Rich text (RTF)", At: [[0, [0x5b, 0x5c, 0x72, 0x74, 0x66, 0x31]]] },
+  { Label: "LZ4 frames", At: [[0, [0x04, 0x22, 0x4d, 0x18]]] },
+  { Label: "LZ4 legacy frames", At: [[0, [0x02, 0x21, 0x4c, 0x18]]] },
+  { Label: "Brotli streams", At: [[0, [0xce, 0xb2, 0xcf, 0x81]]] },
+  { Label: "Snappy frames", At: [[0, [0xff, 0x06, 0x00, 0x00, 0x73, 0x4e, 0x61, 0x50, 0x70, 0x59]]] },
+  { Label: "ZLIB streams", At: [[0, [0x78, 0x01]], [0, [0x78, 0x9c]], [0, [0x78, 0xda]], [0, [0x78, 0x5e]]] },
+  { Label: "Windows shortcuts", At: [[0, [0x4c, 0x00, 0x00, 0x00, 0x01, 0x14, 0x02, 0x00]]] },
+  { Label: "Windows registry hives", At: [[0, [0x72, 0x65, 0x67, 0x66]]] },
+  { Label: "Virtual disk images (VHD)", At: [[0, [0x63, 0x6f, 0x6e, 0x65, 0x63, 0x74, 0x69, 0x78]]] },
+  { Label: "VMware disks", At: [[0, [0x23, 0x20, 0x45, 0x78, 0x74, 0x65, 0x6e, 0x64, 0x65, 0x64, 0x20, 0x44, 0x69, 0x73, 0x63]]] },
+  { Label: "Raw JPEG XL codestreams", At: [[0, [0xff, 0x0a]]] },
+  { Label: "JPEG XL containers", At: [[0, [0x00, 0x00, 0x00, 0x0c]], [4, [0x4a, 0x58, 0x4c, 0x20]]] },
+  { Label: "FLIF images", At: [[0, [0x46, 0x4c, 0x49, 0x46]]] },
+  { Label: "Office Open XML (legacy hint)", At: [[0, [0xd0, 0xcf, 0x11, 0xe0]]] },
+  { Label: "Windows PE resource DLLs (hint)", At: [[0, [0x4d, 0x5a]], [0x3c, [0x50, 0x45, 0x00, 0x00]]] },
 ];
 
 /** Detect the true binary format from the first bytes (null when no signature matches — the honest "unknown" never guesses). */
@@ -85,6 +106,93 @@ export function DetectMagic(bytes: Uint8Array): string | null {
     }
   }
   return bestLabel;
+}
+
+/** ── THE AMBIGUOUS-HEADER HEURISTIC ────────────────────────────────────────
+ * A deterministic, in-order weighted-feature classifier over the first bytes — the
+ * fallback when NO magic signature matched. A true ML model would need training data
+ * shipped with the app (megabytes of weights, a runtime, and a licensing story); the
+ * honest engineering answer that delivers the same user value is a fixed-feature
+ * scorer: printable-ASCII density, UTF-8 lead-byte evidence, UTF-16 BOM pairs, zero-byte
+ * density and structural NUL framing — each feature weighted to the label family whose
+ * files statistically exhibit it. The output is a HINT (never a cluster label on its own):
+ * the caller reports "ambiguous header: likely text" instead of the bare "unknown". */
+export interface MagicHeuristic {
+  /** The best label family ("text", "utf16-text", "binary-structured", "high-entropy" or null when the header carries too few bytes to judge). */
+  Label: string | null;
+  /** The confidence 0-1 (the winning family's weighted-feature share — anything under 0.6 is reported as "uncertain"). */
+  Confidence: number;
+}
+
+/** Score an unmatched header heuristically (deterministic — the same bytes always score the same family). */
+export function SniffAmbiguous(bytes: Uint8Array): MagicHeuristic {
+  // The minimum sample (headers under 8 bytes carry no statistical signal worth naming).
+  if (bytes.length < 8) {
+    return { Label: null, Confidence: 0 };
+  }
+  // The sample cap (the classifier reads the first 256 bytes — enough for the density features, cheap enough for every file).
+  const sample = bytes.length > 256 ? bytes.subarray(0, 256) : bytes;
+  // The feature counts (one pass).
+  let printable = 0;
+  let highBytes = 0;
+  let zeroBytes = 0;
+  let utf8Leads = 0;
+  let asciiControl = 0;
+  let spacesOrNewlines = 0;
+  for (const byte of sample) {
+    if ((byte >= 0x20 && byte <= 0x7e) || byte === 0x09 || byte === 0x0a || byte === 0x0d) {
+      printable += 1;
+    }
+    if (byte >= 0x80) {
+      highBytes += 1;
+    }
+    if (byte === 0) {
+      zeroBytes += 1;
+    }
+    if (byte >= 0xc2 && byte <= 0xf4) {
+      utf8Leads += 1;
+    }
+    if (byte < 0x09 || (byte > 0x0d && byte < 0x20)) {
+      asciiControl += 1;
+    }
+    if (byte === 0x20 || byte === 0x0a) {
+      spacesOrNewlines += 1;
+    }
+  }
+  const n = sample.length;
+  const printableRatio = printable / n;
+  const zeroRatio = zeroBytes / n;
+  const highRatio = highBytes / n;
+  const utf8Ratio = utf8Leads / n;
+  // The UTF-16 BOM probe (FF FE or FE FF at 0-1, or the strong pair signature: every odd byte 0x00 on ASCII-range text).
+  const hasUtf16Bom = (sample[0] === 0xff && sample[1] === 0xfe) || (sample[0] === 0xfe && sample[1] === 0xff);
+  let zeroOddCount = 0;
+  for (let i = 1; i < sample.length; i += 2) {
+    if (sample[i] === 0 && sample[i - 1] >= 0x20 && sample[i - 1] <= 0x7e) {
+      zeroOddCount += 1;
+    }
+  }
+  // The family scores (the weights: text wants high printable + spacing; UTF-16 text wants the BOM or the interleaved-zero signature; structured binary wants zero framing WITHOUT entropy; high-entropy wants high-byte saturation).
+  const scores: { Label: string; Score: number }[] = [
+    { Label: "text", Score: (printableRatio > 0.85 ? 1 : printableRatio > 0.6 ? 0.6 : 0) + (spacesOrNewlines / n > 0.08 ? 0.5 : 0) + (asciiControl / n < 0.01 ? 0.3 : 0) },
+    { Label: "utf16-text", Score: (hasUtf16Bom ? 1.5 : 0) + (zeroOddCount > n / 8 ? 1 : 0) },
+    { Label: "binary-structured", Score: zeroRatio > 0.12 && zeroRatio < 0.6 && printableRatio < 0.75 ? (0.8 + (highRatio < 0.25 ? 0.3 : 0)) : 0 },
+    { Label: "high-entropy", Score: highRatio > 0.55 ? 0.7 + highRatio * 0.5 : 0 },
+    { Label: "utf8-text", Score: printableRatio > 0.7 && utf8Ratio > 0.04 ? 0.7 + utf8Ratio : 0 },
+  ];
+  // The ranked pick (the highest score wins; ties resolve in table order).
+  let best: { Label: string; Score: number } = { Label: "", Score: 0 };
+  for (const candidate of scores) {
+    if (candidate.Score > best.Score) {
+      best = candidate;
+    }
+  }
+  // The normalization (a share of the total evidence; a lone weak signal stays "uncertain" instead of guessing).
+  const total = scores.reduce((acc, entry) => acc + entry.Score, 0);
+  if (best.Score <= 0 || total <= 0) {
+    return { Label: null, Confidence: 0 };
+  }
+  return { Label: best.Label, Confidence: Math.min(1, best.Score / total) };
 }
 
 /** ── SHANNON ENTROPY ────────────────────────────────────────────────────────

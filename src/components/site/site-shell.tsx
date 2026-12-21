@@ -5,6 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Coffee, ExternalLink, GitBranch, Menu, Moon, Sun, X } from "lucide-react";
 import { APP_VERSION } from "@/lib/dupexam/config";
+import { ConsentGate } from "@/components/site/consent-gate";
 
 /** The repository + author links (one definition for the nav, the footer and the CTAs). */
 export const SITE_LINKS = {
@@ -60,7 +61,7 @@ function ThemeToggle() {
     }
   };
   return (
-    <button type="button" onClick={flip} aria-label={dark ? "Switch to the light theme" : "Switch to the dark theme"} title={dark ? "Switch to the light theme" : "Switch to the dark theme"} className="flex size-11 items-center justify-center rounded-lg border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+    <button type="button" onClick={flip} aria-label={dark === null ? "Toggle the theme" : dark ? "Switch to the light theme" : "Switch to the dark theme"} title={dark === null ? "Toggle the theme" : dark ? "Switch to the light theme" : "Switch to the dark theme"} className="flex size-11 items-center justify-center rounded-lg border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
       {dark === null ? <span className="size-4" aria-hidden="true" /> : dark ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
     </button>
   );
@@ -204,6 +205,8 @@ export function SiteShell({ active, children }: { active: string; children: Reac
   const headerRef = React.useRef<HTMLElement | null>(null);
   return (
     <div className="min-h-screen bg-background text-foreground">
+      {/* ── The skip link (the first focusable element — WCAG 2.4.1: jumps past the header chrome to the page content; visually hidden until focused). ── */}
+      <a href="#site-main" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[100] focus:rounded-md focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:font-semibold focus:text-primary-foreground">Skip to the content</a>
       {/* ── The sticky header (responsive: inline links ≥md, a hamburger overlay below). ── */}
       <header ref={headerRef} className="sticky top-0 z-40 border-b border-border/60 bg-background/90 backdrop-blur">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-4 px-4">
@@ -266,8 +269,10 @@ export function SiteShell({ active, children }: { active: string; children: Reac
         )}
       </header>
 
-      {/* ── The page content. ── */}
-      <main>{children}</main>
+      {/* ── The page content (the skip link's target landmark). ── */}
+      <main id="site-main">{children}</main>
+      {/* ── The measurement consent gate (the audit A-1 remediation — the GTM container runs only after an explicit grant; a denial is honored and remembered). ── */}
+      <ConsentGate />
 
       {/* ── The footer (the three-column contract + the support link + the local-first promise). ── */}
       <footer className="border-t border-border/60">
@@ -284,6 +289,8 @@ export function SiteShell({ active, children }: { active: string; children: Reac
               <a href="https://dupexam.readthedocs.io/" target="_blank" rel="noopener noreferrer" className="hover:text-foreground">Documentation</a>
               <a href={`${SITE_LINKS.Repo}/releases`} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">Release notes</a>
               <a href={`${SITE_LINKS.Repo}/security/policy`} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">Security &amp; privacy</a>
+              <a href="https://dupexam.readthedocs.io/en/latest/cookies/" target="_blank" rel="noopener noreferrer" className="hover:text-foreground">Cookie disclosure</a>
+              <a href="https://dupexam.readthedocs.io/en/latest/terms/" target="_blank" rel="noopener noreferrer" className="hover:text-foreground">Terms of use</a>
             </div>
             <div className="flex flex-col gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-foreground">Project</span>

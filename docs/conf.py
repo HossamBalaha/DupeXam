@@ -25,14 +25,14 @@ except Exception:
     _package_version = ""
 
 # The short X.Y version and the full version, including alpha/beta/rc tags.
-version = _package_version or "0.2.0"
-release = _package_version or "0.2.0"
+version = _package_version or "0.3.0"
+release = _package_version or "0.3.0"
 
 # The version surfaced to every page as {{ dupeXamVersion }} through the
 # MyST substitution extension (single source of truth: package.json).
 myst_enable_extensions = ["substitution"]
 myst_substitutions = {
-    "dupeXamVersion": _package_version or "0.2.0",
+    "dupeXamVersion": _package_version or "0.3.0",
 }
 
 # The extensions that power cross-references and navigation.

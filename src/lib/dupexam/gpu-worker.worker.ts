@@ -104,6 +104,10 @@ async function Flush(): Promise<void> {
     const ping: HashPing = { Kind: "Start", Id: job.Id };
     self.postMessage(ping);
   });
+  // Hoisted so the failed-batch teardown in the catch can reach them (a const inside the try is out of scope there — the leak the teardown exists to fix).
+  let dataBuffer: GpuBufferLike | null = null;
+  let descBuffer: GpuBufferLike | null = null;
+  let outBuffer: GpuBufferLike | null = null;
   try {
     // The staging buffer: every stream concatenated, each at its 4-byte aligned offset (the alignment pads BETWEEN streams, never inside one).
     const totalBytes = batch.reduce((acc, job) => acc + job.Bytes.length, 0);
@@ -123,9 +127,9 @@ async function Flush(): Promise<void> {
       descriptors[index * 2 + 1] = job.Bytes.length;
     });
     // The GPU buffers (data words, descriptors, the digest output).
-    const dataBuffer = device.createBuffer({ size: stagedBuffer.byteLength, usage: GPUUsage.STORAGE | GPUUsage.COPY_DST });
-    const descBuffer = device.createBuffer({ size: descriptors.byteLength, usage: GPUUsage.STORAGE | GPUUsage.COPY_DST });
-    const outBuffer = device.createBuffer({ size: batch.length * 32, usage: GPUUsage.STORAGE | GPUUsage.COPY_SRC | GPUUsage.MAP_READ });
+    dataBuffer = device.createBuffer({ size: stagedBuffer.byteLength, usage: GPUUsage.STORAGE | GPUUsage.COPY_DST });
+    descBuffer = device.createBuffer({ size: descriptors.byteLength, usage: GPUUsage.STORAGE | GPUUsage.COPY_DST });
+    outBuffer = device.createBuffer({ size: batch.length * 32, usage: GPUUsage.STORAGE | GPUUsage.COPY_SRC | GPUUsage.MAP_READ });
     device.queue.writeBuffer(dataBuffer, 0, stagedBuffer);
     device.queue.writeBuffer(descBuffer, 0, descriptors);
     // The bind group + dispatch.
@@ -155,6 +159,14 @@ async function Flush(): Promise<void> {
       self.postMessage(message);
     });
   } catch (error) {
+    // The failed-batch teardown — the three buffers are destroyed here too (destroying only on the success path leaked GPU memory per failed batch; three failures retire the lane, so the leak compounds exactly when the pool struggles).
+    try {
+      if (dataBuffer) { dataBuffer.destroy(); }
+      if (descBuffer) { descBuffer.destroy(); }
+      if (outBuffer) { outBuffer.destroy(); }
+    } catch {
+      // A buffer that never mapped or already tore down — the original error is the one that matters.
+    }
     // The dispatch/readback failed — the batch's jobs fail honestly (the pool reports them in the stage failure report; a later batch retries on a fresh dispatch).
     const detail = String((error as Error)?.message ?? error);
     batch.forEach((job) => {

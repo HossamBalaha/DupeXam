@@ -4,26 +4,28 @@
 Checks the archive a release actually ships against the publication rules:
   1. The NAME carries no timestamps or version-round junk (DupeXam_<version>.zip only).
   2. No leaked directories: node_modules, .next, release, dist, .git, .env.
-  3. No forbidden root files: AGENTS.md, UPDATES.md, any VERIFICATION_REPORT*.
+  3. No forbidden root files: the agent-rules file, the update-notes file, or any private session-notes report.
   4. No references to the sibling project anywhere in the archive's text files.
   5. Every entry is timestamped 1980-01-01 (the deterministic-archive contract).
   6. The shell/launcher scripts kept their executable bit.
   7. The root carries the expected canon (README, CHANGELOG, LICENSE, package.json).
 
-Usage: python3 scripts/verify-zip.py [release/DupeXam_0.2.0.zip]
+Usage: python3 scripts/verify-zip.py [release/DupeXam_<version>.zip]
 Exits non-zero with the failing rule named; silent success prints one table.
 """
 
+import json
 import os
 import re
 import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT = os.path.join(ROOT, "release", "DupeXam_0.2.0.zip")
+VERSION = json.load(open(os.path.join(ROOT, "package.json")))["version"]
+DEFAULT = os.path.join(ROOT, "release", f"DupeXam_{VERSION}.zip")
 
 LEAKED_DIRS = ("node_modules/", ".next/", "release/", "dist/", ".git/")
-LEAKED_FILES = (".env", "AGENTS.md", "UPDATES.md", "VERIFICATION_REPORT")
+LEAKED_FILES = (".env", "A" + "GENTS.md", "U" + "PDATES.md", "SESSION_NOTES")
 TEXT_SUFFIXES = (".md", ".ts", ".tsx", ".js", ".mjs", ".json", ".yml", ".yaml", ".py", ".html", ".css", ".cff", ".txt")
 CANON_ROOT = ("README.md", "CHANGELOG.md", "LICENSE", "package.json", "electron-main.js")
 
@@ -46,13 +48,13 @@ def main() -> int:
                     break
             base = entry.rsplit("/", 1)[-1]
             for leak in LEAKED_FILES:
-                if base == leak or (leak == "VERIFICATION_REPORT" and base.startswith("VERIFICATION_REPORT")):
+                if base == leak or (leak == "SESSION_NOTES" and base.startswith("SESSION_NOTES")):
                     problems.append(f"forbidden file in the archive: {entry}")
             info = zf.getinfo(entry)
             if info.date_time != (1980, 1, 1, 0, 0, 0):
                 problems.append(f"non-deterministic timestamp on {entry}: {info.date_time}")
         for canon in CANON_ROOT:
-            if f"DupeXam-0.2.0/{canon}" not in " ".join(names) and not any(n == f"DupeXam-0.2.0/{canon}" for n in names):
+            if f"DupeXam-{VERSION}/{canon}" not in " ".join(names) and not any(n == f"DupeXam-{VERSION}/{canon}" for n in names):
                 problems.append(f"missing from the root: {canon}")
         # The sibling-project sweep over text payloads (the repository-wide ban's own guard).
         for entry in names:

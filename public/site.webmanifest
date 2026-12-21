@@ -2,7 +2,7 @@
   "name": "DupeXam \u2014 Duplicate File Workbench",
   "short_name": "DupeXam",
   "id": "./",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local-first duplicate file checker with multi-stage checksum verification, matching scores, selection strategies, recovery files, and audit logging.",
   "start_url": "./",
   "display": "standalone",

@@ -7,7 +7,7 @@ import {
   ShannonEntropy, SimHash64, UnionFind, WordTokens,
 } from "@/lib/dupexam/content-cluster";
 import {
-  BuildOrganizePlan, EXTENSION_CATEGORIES, ExtensionCategoryOf, FormatDateHierarchy,
+  BuildOrganizePlan, ExecuteOrganize, EXTENSION_CATEGORIES, ExtensionCategoryOf, FormatDateHierarchy,
   LoadRuleSets, RuleMatches, SafeFolderKey, ParseExifStyleDateMs, TechniqueById,
   type OrganizeFile, type OrganizeRuleSet,
 } from "@/lib/dupexam/organizer";
@@ -338,6 +338,38 @@ describe("the plan builder", () => {
     expect(plan.Notes.join(" ")).toContain("3 stayed in place");
   });
 
+  it("groups versioned-name families and marks the latest as the keeper (pattern-versioned)", () => {
+    const versionedFiles: OrganizeFile[] = [
+      { Idx: 0, RelPath: "report_v1.docx", Name: "report_v1.docx", Ext: ".docx", Size: 100, Mtime: Date.UTC(2026, 1, 1, 9, 0, 0), File: null },
+      { Idx: 1, RelPath: "report_v2.docx", Name: "report_v2.docx", Ext: ".docx", Size: 100, Mtime: Date.UTC(2026, 1, 2, 9, 0, 0), File: null },
+      { Idx: 2, RelPath: "report_v10.docx", Name: "report_v10.docx", Ext: ".docx", Size: 100, Mtime: Date.UTC(2026, 1, 3, 9, 0, 0), File: null },
+      { Idx: 3, RelPath: "photo (1).jpg", Name: "photo (1).jpg", Ext: ".jpg", Size: 50, Mtime: Date.UTC(2026, 2, 1, 9, 0, 0), File: null },
+      { Idx: 4, RelPath: "photo (2).jpg", Name: "photo (2).jpg", Ext: ".jpg", Size: 50, Mtime: Date.UTC(2026, 2, 2, 9, 0, 0), File: null },
+      { Idx: 5, RelPath: "plain.jpg", Name: "plain.jpg", Ext: ".jpg", Size: 50, Mtime: Date.UTC(2026, 2, 3, 9, 0, 0), File: null },
+    ];
+    const plan = BuildOrganizePlan({ Technique: "pattern-versioned", Files: versionedFiles, Fingerprints: null }, ParseSize);
+    const destinationOf = new Map(plan.Entries.map((entry) => [entry.Idx, entry.ClusterKey]));
+    // The highest version token wins (v10 beats v2 — a numeric compare, not a string compare).
+    expect(destinationOf.get(2)).toBe("Keep: report");
+    expect(destinationOf.get(0)).toBe("Superseded: report");
+    expect(destinationOf.get(1)).toBe("Superseded: report");
+    // The copy-counter family: the newest mtime wins when the tokens are bare (N) counters.
+    expect(destinationOf.get(4)).toBe("Keep: photo");
+    expect(destinationOf.get(3)).toBe("Superseded: photo");
+    // The unversioned file never joins a family.
+    expect(destinationOf.has(5)).toBe(false);
+    // The notes name the keep/collect split.
+    expect(plan.Notes.some((note) => note.includes("version famil"))).toBe(true);
+  });
+
+  it("leaves a lone version-named file untouched (a single-member family is not a version issue)", () => {
+    const lone: OrganizeFile[] = [{ Idx: 0, RelPath: "notes_v2.txt", Name: "notes_v2.txt", Ext: ".txt", Size: 10, Mtime: Date.UTC(2026, 5, 1, 9, 0, 0), File: null }];
+    const plan = BuildOrganizePlan({ Technique: "pattern-versioned", Files: lone, Fingerprints: null }, ParseSize);
+    expect(plan.Entries.length).toBe(0);
+    // A single-member family is not a version issue: the lone file stays untouched (counted as unversioned, never as a keep or a supersede).
+    expect(plan.Unmatched).toBe(0);
+  });
+
   it("refuses to plan a broken regex without touching anything", () => {
     const plan = BuildOrganizePlan({ Technique: "pattern-regex", Files: files, Fingerprints: null, Regex: "([unclosed" }, ParseSize);
     expect(plan.Entries.length).toBe(0);
@@ -524,5 +556,73 @@ describe("the rule-set persistence", () => {
   it("loads an empty list on a clean store and refuses malformed payloads", () => {
     const loaded = LoadRuleSets();
     expect(Array.isArray(loaded)).toBe(true);
+  });
+});
+
+/** A minimal fake FileSystemDirectoryHandle for the vanished-source guard test (getFileHandle throws NotFoundError for a missing child, the same DOM exception the real FS API raises). */
+class FakeDirHandle implements Partial<FileSystemDirectoryHandle> {
+  kind = "directory" as const;
+  name: string;
+  private files: Set<string>;
+  private dirs: Map<string, FakeDirHandle>;
+  constructor(name: string, files: string[] = [], dirs: Map<string, FakeDirHandle> = new Map()) {
+    this.name = name;
+    this.files = new Set(files);
+    this.dirs = dirs;
+  }
+  async getFileHandle(childName: string, options?: { create?: boolean }): Promise<FileSystemFileHandle> {
+    if (!this.files.has(childName)) {
+      if (options?.create) {
+        this.files.add(childName);
+      } else {
+        throw new DOMException("not found", "NotFoundError");
+      }
+    }
+    // A file-handle facade: the existence probe (non-create) answers without a body; the manifest write (create) receives a minimal writable sink; a MOVE's getFileHandle also only needs to resolve (the executor's native-move probe short-circuits before reading bytes on a fake).
+    const sink = { write: () => Promise.resolve(), close: () => Promise.resolve() };
+    return { kind: "file", name: childName, getFile: () => Promise.resolve(new File(["body"], childName)), createWritable: () => Promise.resolve(sink) } as unknown as FileSystemFileHandle;
+  }
+  async getDirectoryHandle(childName: string, options?: { create?: boolean }): Promise<FileSystemDirectoryHandle> {
+    let child = this.dirs.get(childName);
+    if (!child && options?.create) {
+      child = new FakeDirHandle(childName);
+      this.dirs.set(childName, child);
+    }
+    if (!child) {
+      throw new DOMException("not found", "NotFoundError");
+    }
+    return child as unknown as FileSystemDirectoryHandle;
+  }
+  async removeEntry(childName: string): Promise<void> {
+    this.files.delete(childName);
+    this.dirs.delete(childName);
+  }
+}
+
+describe("the organizer's vanished-source guard", () => {
+  it("skips a file missing from disk with the named stale-row reason, never a failure", async () => {
+    // The root carries nested.txt under sub/ but vanished.txt is gone from disk.
+    const root = new FakeDirHandle("root", [], new Map([["sub", new FakeDirHandle("sub", ["nested.txt"])]]));
+    const files: OrganizeFile[] = [
+      { Idx: 0, RelPath: "sub/nested.txt", Name: "nested.txt", Ext: ".txt", Size: 10, Mtime: 1, File: new File(["nested"], "nested.txt") },
+      { Idx: 1, RelPath: "vanished.txt", Name: "vanished.txt", Ext: ".txt", Size: 10, Mtime: 1, File: new File(["gone"], "vanished.txt") },
+    ];
+    const plan = BuildOrganizePlan({ Technique: "ext", Files: files, Fingerprints: null, Threshold: undefined, Regex: "", Rules: undefined, BirthTimes: null }, ParseSize);
+    // The manifest write and every helper the loop touches must resolve — stub the executor's side effects by running through ExecuteOrganize with a fake root.
+    const outcome = await ExecuteOrganize({
+      Root: { Name: "root", Handle: root as unknown as FileSystemDirectoryHandle, Mode: "fsapi", Granted: { OsPath: "" } as unknown as import("@/lib/dupexam/fs-compat").GrantedRoot, FileCount: -1, Synthetic: false, Seed: 0 },
+      Files: files,
+      Plan: plan,
+      DestinationFolder: "_Organized",
+      ConflictPolicy: "skip",
+      DryRun: false,
+      ChunkBytes: 1024,
+      OnProgress: undefined,
+      ShouldCancel: () => false,
+    });
+    // The vanished row is a named skip; the failure count carries zero when the only bad row is a vanished source.
+    expect(outcome.VanishedCount).toBe(1);
+    expect(outcome.Skipped).toBeGreaterThanOrEqual(1);
+    expect(outcome.Failed).toBe(0);
   });
 });

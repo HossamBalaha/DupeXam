@@ -4,227 +4,131 @@
 
 # DupeXam
 
-> **Why the name?** *DupeXam* takes the **Dupe** from *duplicate*, the **X** from *removal*, and the **-am** ending from *Hossam*.
+> **Why the name?** *DupeXam* fuses **dupe** — the duplicate files the workbench exists to find — with **X** — the removal it exists to perform — and **am** — from **Hossam**, its author: the name keeps the find-then-remove contract front and center.
 
-### The local-first duplicate file workbench — five-stage checksum verification, 21 keeper strategies, recoverable dispositions and audit logging, restyled as an IDE, entirely in your browser or as a desktop app.
+**The local-first duplicate-file workbench — scan, verify, select, and clean up duplicate files entirely on your machine.**
 
-[![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/) [![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react)](https://react.dev/) [![TypeScript](https://img.shields.io/badge/TypeScript-5_strict-3178c6?logo=typescript)](https://www.typescriptlang.org/) [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-38bdf8?logo=tailwind-css)](https://tailwindcss.com/) [![Electron](https://img.shields.io/badge/Electron-45-9FEAF9?logo=electron&logoColor=white)](#%EF%B8%8F-desktop--installable-app) [![Bun](https://img.shields.io/badge/Bun-1.3-f9f1e5?logo=bun)](https://bun.sh/) [![Vitest](https://img.shields.io/badge/Vitest-3-6e9f18?logo=vitest)](https://vitest.dev/) [![Tests](https://img.shields.io/badge/tests-327%2B-brightgreen)](#-testing) [![WebGPU](https://img.shields.io/badge/Quick_hash-GPU_lane-8b5cf6)](#-the-detection-pipeline) [![File System Access API](https://img.shields.io/badge/Local--first-FSAAPI-059669)](#-what--why) [![PWA](https://img.shields.io/badge/PWA-installable-purple?logo=pwa)](./public/site.webmanifest) [![Version](https://img.shields.io/badge/version-0.2.0-green.svg)](./CHANGELOG.md) [![Docs](https://img.shields.io/badge/docs-ReadTheDocs-8ca1af?logo=readthedocs)](https://dupexam.readthedocs.io/en/latest/) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE) [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?logo=github)](./CONTRIBUTING.md) [![Buy Me A Coffee](https://img.shields.io/badge/Buy_Me_A_Coffee-say_thanks-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/hossammbalaha)
+[![Live site](https://img.shields.io/badge/live_site-hossambalaha.github.io%2FDupeXam-0f6cbd?logo=github)](https://hossambalaha.github.io/DupeXam/) [![Version](https://img.shields.io/badge/version-0.3.0-green.svg)](./CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE) [![Docs](https://img.shields.io/badge/docs-ReadTheDocs-8ca1af?logo=readthedocs)](https://dupexam.readthedocs.io/en/latest/) [![Tests](https://img.shields.io/badge/tests-351%2B-brightgreen)](#testing) [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?logo=github)](./CONTRIBUTING.md)
+
+No uploads · No accounts · No telemetry from the workbench — everything runs in your browser or as a desktop app.
 
 </div>
 
 ---
 
-## 📖 Table of contents
+## Table of contents
 
-- [What & why](#-what--why) · [Quick start](#-quick-start-5-minutes) · [Build](#-build-for-production-no-dev-server) · [Desktop & installable app](#%EF%B8%8F-desktop--installable-app) · [First-time user guide](#-first-time-user-guide)
-- [Features](#-features) · [The detection pipeline](#-the-detection-pipeline) · [Keyboard shortcuts](#%EF%B8%8F-keyboard-shortcuts) · [Themes](#-themes) · [Settings reference](#%EF%B8%8F-settings-reference) · [Logo](#-logo) · [Project layout](#-project-layout) · [Security](#-security) · [Testing](#-testing) · [Contributing](#-contributing) · [Changelog](./CHANGELOG.md) · [License & citation](#-license--citation) · [Author](#-author)
+- [What is DupeXam](#what-is-dupexam) · [Why DupeXam](#why-dupexam) · [Quick start](#quick-start) · [Desktop app](#desktop-app) · [Testing](#testing) · [Documentation](#documentation) · [Security and privacy](#security-and-privacy) · [Contributing](#contributing) · [Support the project](#support-the-project) · [License and citation](#license-and-citation) · [Author](#author)
 
-### The documentation set
+## What is DupeXam
 
-The full user + developer documentation is published from [`docs/`](./docs/) as a ReadTheDocs site built with **Sphinx** and the **Furo** theme ([`.readthedocs.yaml`](./.readthedocs.yaml) + [`docs/conf.py`](./docs/conf.py), plain-Markdown pages parsed by MyST — build locally with `pip install -r docs/requirements.txt && sphinx-build docs docs/_build/html`): getting started, the feature tour, per-workflow guides, settings, shortcuts, the developer guide and the reference set. The root holds `README.md` (orientation) and `CHANGELOG.md` (the release log); every detailed reference lives in ONE home — [`docs/`](./docs/):
+DupeXam finds and clears duplicate files entirely on your machine. The engine runs in a local worker pool over the folders you grant, reads bytes through the File System Access API (Chromium) or the directory input (Firefox, Safari 17+), and writes back only through the dispositions you confirm. The same workbench ships as a desktop app for Windows, macOS and Linux, and the Smart Organizer reorganizes a chaotic folder through eighteen deterministic techniques — no AI, no network.
 
-| Document | Scope |
+## Why DupeXam
+
+| Promise | How it is kept |
 | --- | --- |
-| [GETTING-STARTED](https://dupexam.readthedocs.io/en/latest/getting-started/) · [FEATURES-OVERVIEW](https://dupexam.readthedocs.io/en/latest/features-overview/) | The five-minute quickstart, and every feature the app ships, counted and grouped by area |
-| [USER GUIDE](https://dupexam.readthedocs.io/en/latest/guide/scanning/) (scanning · results · strategies · dispositions · recovery · desktop · themes · performance · keyboard) | A focused page per workflow, from granting the first folder to restoring a move |
-| [ARCHITECTURE](https://dupexam.readthedocs.io/en/latest/ARCHITECTURE-DOCUMENT/) | The load-bearing rules — the layer map, the store slices, the worker pool, the quality gates |
-| [MENUS-REFERENCE](https://dupexam.readthedocs.io/en/latest/reference/menus-reference/) · [SHORTCUTS](https://dupexam.readthedocs.io/en/latest/shortcuts/) | Every menu, submenu and item in tables; every keyboard shortcut and gesture |
-| [Settings reference](https://dupexam.readthedocs.io/en/latest/settings/) | Every setting, default, option and effect — the one-page catalog |
-| [PROJECT-LAYOUT](https://dupexam.readthedocs.io/en/latest/reference/project-layout/) · [FILE-INVENTORY](https://dupexam.readthedocs.io/en/latest/reference/file-inventory/) | The annotated repository tree and the per-file responsibility map |
-| [SAFETY](https://dupexam.readthedocs.io/en/latest/safety/) · [PRIVACY](https://dupexam.readthedocs.io/en/latest/privacy/) · [SECURITY](https://dupexam.readthedocs.io/en/latest/security/) · [ACCESSIBILITY](https://dupexam.readthedocs.io/en/latest/accessibility/) · [IP-NOTICE](https://dupexam.readthedocs.io/en/latest/ip-notice/) | The data-safety model, the local-first privacy statement, the security policy, the a11y suite, the IP notice |
-| [CONTRIBUTING.md](./CONTRIBUTING.md) · [SECURITY.md](./SECURITY.md) · [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) · [DISCLAIMER.md](./DISCLAIMER.md) · [IP_NOTICE.md](./IP_NOTICE.md) | Contribution, security, conduct, warranty and IP policies |
-| [FEATURE-MATRIX.md](./FEATURE-MATRIX.md) · [KNOWN-ISSUES.md](./KNOWN-ISSUES.md) | The code-first feature inventory (feature → implementation file) and the honest-limits list (deliberate decisions, platform constraints, workarounds) |
+| Verification over trust | A five-stage pipeline — size grouping, a size-salted sampled quick checksum, an optional xxHash64 tier, the confirming full SHA-256, and optional byte-by-byte comparison. A false pair never reaches the results. |
+| Destructive is recoverable | Every move writes a checksum-validated `.recovery` manifest (plus an IndexedDB copy) before the first byte moves; the same app replays it idempotently. |
+| Deterministic, not "AI" | The organizer's eighteen techniques are fixed mathematics (Jaccard, MinHash-LSH, SimHash, entropy, color histograms, Markov profiles, visual dHash, audio fingerprints, keyframe cadence, …) running in the same worker pool, undoable in one click. |
+| Full control | 21 keeper strategies with live previews, dry runs everywhere, typed confirmations for the irreversible actions, and an audit history of every operation. |
+| The extras that matter | ZIP64 archives past 4 GiB and 65,535 entries, interrupted scans that resume at the exact stage offset, a secure-erase shred disposition, signed audit exports, standalone HTML/SQLite reports, and session snapshots — all local. |
 
----
+The complete counted inventory lives in the [features overview](https://dupexam.readthedocs.io/en/latest/features-overview/) and [FEATURE-MATRIX.md](./FEATURE-MATRIX.md).
 
-## 🤔 What & why
-
-DupeXam is a **local-first duplicate file workbench that lives in the browser** (or on your desktop). There is no account, no cloud and no telemetry — the engine runs in a local worker pool over the folders you grant, reads real bytes through the File System Access API (Chromium) or the browser's directory input (Firefox, Safari 17+), and writes back only through the dispositions you explicitly confirm.
-
-### What makes it different
-
-- **Nothing is reported on trust.** Duplicate candidates survive a five-stage pipeline — size grouping, a size-salted sampled quick checksum (any of 8 algorithms, GPU-accelerated on WebGPU when available), an optional xxHash64 fast tier, the confirming full SHA-256, and an optional literal byte-by-byte comparison — so a false pair never reaches your results.
-- **The Smart Organizer reorganizes without AI.** A chaotic folder becomes a structured one through fourteen deterministic techniques — extension and magic-byte routing, creation/modification/EXIF date hierarchies, exact Jaccard, MinHash-LSH with 16-band locality-sensitive hashing, 64-bit SimHash, Shannon entropy bands, 4×4×4 image color histograms, Markov stationary profiles, regex capture groups, and the visual rule builder — analyzed in the same 1-32 lane worker pool, moved under the same checksum-validated `.recovery`-manifest-first contract, and undoable in one click. No AI, no network, fixed mathematics.
-- **Every destructive step is recoverable by construction.** A move writes a checksum-validated `.recovery` manifest (plus an IndexedDB copy) BEFORE the first byte moves; the same app replays it to return every file to its exact original path, idempotently, with re-verification.
-- **21 keeper strategies with a live preview.** Keep oldest / newest / canonical path / one-per-folder / protect-a-folder and 16 more — each with a worked example computed by the same code the app runs, applied only after a preview you confirm.
-- **An IDE, not a form.** An eight-menu menubar (the eighth is Organize — the Smart File Organizer), a resizable sources sidebar, a tabbed Scan / Results workspace, five results view modes (a virtualized table, group cards, a thumbnail gallery, biggest-wins, a beginner overview), a resizable output panel, a command palette and a first-run tour.
-- **Engineered like infrastructure.** Strict-mode TypeScript, 327 unit tests across 32 suites, an enumeration checkpoint that resumes an interrupted scan, a cross-session digest cache, a live statistics grid with seven panels and five performance graphs, and 21 themes with an 11-switch accessibility suite.
-
-## 🚀 Quick start (5 minutes)
-
-### 1. Clone & install
+## Quick start
 
 ```bash
 git clone https://github.com/HossamBalaha/DupeXam.git
 cd DupeXam
-bun install # Bun 1.3.14 is the canonical manager (bun.lock is the lockfile).
-```
-
-`npm install` works too, but Bun is what the scripts assume.
-
-### 2. Start the server
-
-```bash
+bun install          # Bun 1.3.14 is the canonical manager (bun.lock is the lockfile)
 bun run build
-bun run start
-# → http://localhost:3458 — a busy port auto-increments (+1) until a free one is found.
+bun run start        # http://localhost:3458 — a busy port auto-increments
 ```
 
-For development:
+Open the workbench at `/ide/`, click **+ Add** in the Sources sidebar (or drop a folder over the workspace), then press **Scan** (`Ctrl+Enter`). For development: `bun run dev` (same port contract).
 
-```bash
-bun run dev # the Turbopack dev server on the same port contract.
-```
+To rehearse safely, run `python3 scripts/MakeTestCorpus.py` and grant the generated `SampleLibrary/` folder: a deterministic 1,000-file corpus with 200 planted byte-identical duplicates and a ground-truth manifest to check the results against.
 
-### 3. Grant a folder and scan
+## Desktop app
 
-Open the workbench at `/ide/`, click **+ Add** in the Sources sidebar (or drop a folder anywhere over the workspace), pick a folder, then press **Scan** (`Ctrl+Enter`). The live progress card shows the pipeline stage, the eight statistics panels and the five performance graphs while it works; results land in the Results tab.
+Pre-built installers are on the [GitHub Releases](https://github.com/HossamBalaha/DupeXam/releases) page:
 
-### 4. (Optional) Rehearse on a test corpus
-
-Help ▸ **Rehearse safely with the test corpus…** walks the whole safe-first path: `python3 scripts/MakeTestCorpus.py` builds a deterministic 1,000-file corpus (200 planted byte-identical duplicates, ~171 B to ~1.9 MB) inside `SampleLibrary/` with a `ground-truth.csv` / `ground-truth.json` manifest — grant that folder with Min size 0 B and verify the Results tab against the planted truth without touching a real file.
-
-### 5. (Optional) Run it as a desktop app
-
-```bash
-bun run desktop # an app-mode window over the production server.
-```
-
-Or grab a pre-built installer from the [Desktop & installable app](#%EF%B8%8F-desktop--installable-app) section below.
-
-## 📦 Build for production (no dev server)
-
-```bash
-bun run build # next build + copy-standalone (public/ + .next/static into .next/standalone/).
-bun run start # scripts/server.mjs — the standalone server on the port launcher
-#               (default 3458, +1 while busy; PORT=… or --port pins it).
-# → http://localhost:3458
-```
-
-The GitHub Pages site (the landing page, the download hub and the workbench at `/ide/`) is exported statically by the Pages workflow — `NEXT_OUTPUT=export NEXT_PAGES_BASE=/DupeXam/` — and deploys to `https://hossambalaha.github.io/DupeXam/`.
-
-## 🖥️ Desktop & installable app
-
-DupeXam ships as native desktop builds — a portable executable and an assisted installer for every OS — with a native file layer on top of the browser engine: real disk paths, reveal-in-file-manager, the OS trash, verified moves and one-click recovery restores. The full packaging walkthrough lives in the [Desktop guide](https://dupexam.readthedocs.io/en/latest/guide/desktop/).
-
-1. **Pre-built Desktop Releases (Recommended)** — download from the **GitHub Releases** page (see [CHANGELOG.md](./CHANGELOG.md) for release notes):
-
-- **Windows**: `DupeXam-<version>-win-x64-Setup.exe` (installer) or `DupeXam-<version>-win-x64-Portable.exe` (portable)
-- **macOS**: `DupeXam-<version>-mac-<arch>-Setup.dmg` (installer) or `DupeXam-<version>-mac-<arch>-Portable.zip` (portable `.app`, arm64 + x64)
-- **Linux**: `DupeXam-<version>-linux-x64-Setup.deb` (Debian/Ubuntu installer) or `DupeXam-<version>-linux-x64-Portable.AppImage` (portable)
-- The website's [download hub](https://hossambalaha.github.io/DupeXam/download/) lists every artifact with its SHA-256 verification commands, the install steps, the system requirements, the unsigned-binary "unknown source" walkthrough and the icon-phase table.
-
-> **⚠️ Unsigned binaries** — the builds are not code-signed, so Windows SmartScreen and macOS Gatekeeper show their standard caution prompt on first launch (expected, not a corrupted download; verify against the release's `checksums-<platform>.txt`, then *More info → Run anyway* / right-click → *Open*). Upgrades replace the old build in place and keep your settings, recovery manifests and audit history.
-
-2. **Build it yourself** — the four-stage chain (each stage feeds the next, every stage independently rerunnable):
-
-```bash
-bun run desktop:build
-# swap --win for --mac / --linux, or use the bundled alias: bun run desktop:build
-```
-
-| Stage | Command | What it produces |
+| OS | Installer | Portable |
 | --- | --- | --- |
-| 0 — Icons *(optional, only when the logo changes)* | `bun run icons` | The favicon suite, the web `favicon.ico`, the desktop `icon.ico` (16–256 px, self-verified) and the transparent `splash-logo.png`, all from `public/logo.svg` — the committed suite is the packaging source of truth, so a plain build never needs Python |
-| 1 — Web build | `bun run build` | The production Next.js build + the `.next/standalone/` tree the shell boots |
-| 2 — Dereference | `bun scripts/dereference-standalone.js` | A standalone tree with every symlink replaced by its real target (asar cannot follow symlinks out of the archive) |
-| 3 — Package | `bunx electron-builder --win --publish never` | `dist-desktop/` portable + installer artifacts for the chosen OS |
+| Windows | `DupeXam-<version>-win-x64-Setup.exe` | `DupeXam-<version>-win-x64-Portable.exe` |
+| macOS (arm64/x64) | `…-mac-<arch>-Setup.dmg` | `…-mac-<arch>-Portable.zip` |
+| Linux | `…-linux-x64-Setup.deb` | `…-linux-x64-Portable.AppImage` |
 
-3. **PWA** — install as an application from any Chromium browser (the manifest and service worker ship in `public/`); the offline shell and the workbench keep functioning without a network connection.
+The desktop build adds a native file layer on top of the browser engine: real disk paths, reveal-in-file-manager, the OS trash, verified moves, one-click recovery restores, a `dupexam://scan?path=…` deep link for automation, tray quick-scans, an optional Downloads watchdog, and a loopback-only webhook for home-lab dashboards. The [download hub](https://hossambalaha.github.io/DupeXam/download/) lists every artifact with SHA-256 verification commands.
 
-## 🧭 First-time user guide
+**The binaries are not code-signed.** Windows SmartScreen and macOS Gatekeeper will show their standard caution prompt on first launch; verify the artifact against the release's `checksums-<platform>.txt`, then use *More info → Run anyway* / right-click → *Open*. Upgrades replace the old build in place and keep your settings, recovery manifests, and audit history.
 
-> **New to DupeXam?** An eight-step spotlight tour starts on the very first launch; reopen it any time from Help ▸ Guided tour or the `/ide/?tour=1` link.
-
-1. **Grant a folder** — **+ Add** in the Sources sidebar, or drop one anywhere over the workspace (read/write on Chromium; read-only staging on Firefox/Safari with verified ZIP exports for writes).
-2. **Set the criteria** — size bounds, extensions, excludes, skips, similar matching. Every criterion's **?** card explains the mechanism.
-3. **Scan** (`Ctrl+Enter`) — the live card tracks each stage, with the CPU-lane and GPU-accelerator panels beside it.
-4. **Pick a strategy** — 21 keeper strategies, each with a live preview and a worked example.
-5. **Act** — Move (recoverable), Trash or Delete, each with a dry-run toggle and an audit-history entry.
-
-Rehearse safely on the deterministic 1,000-file test corpus (Help ▸ Rehearse safely…) before touching real folders. The full walkthrough: [getting started](https://dupexam.readthedocs.io/en/latest/getting-started/) · [onboarding guide](https://dupexam.readthedocs.io/en/latest/guide/onboarding/).
-
----
-
-## ✨ Features
-
-The counted inventory — every feature by area, with where it lives — ships as the [features overview](https://dupexam.readthedocs.io/en/latest/features-overview/); the highlights:
-
-| Area | What you get |
-| --- | --- |
-| 🔍 Detection | 5 pipeline stages, 8 quick-hash algorithms, GPU quick hashing (WebGPU), a fast xxHash64 tier, optional literal byte verification |
-| ⚡ Performance | Enumeration checkpoints, a cross-session digest cache, enumeration-overlap hashing (the quick stage starts part-done), an auto worker governor (1–32 lanes), a liveness watchdog, read-ahead IO |
-| 🗂 Results | 5 view modes (virtualized table, group cards, thumbnail gallery, biggest-wins, beginner overview), one filter pipeline, the tick/cross mark model, a wasted-by-folder treemap |
-| 🎯 Selection | 21 keeper strategies in 7 categories, live previews, worked examples, per-group pins, selection set operations with one-click undo |
-| ♻️ Dispositions | Move (checksum-validated `.recovery` manifests), Trash (the OS trash on desktop), Delete (typed confirmation) — dry run everywhere, audit history in IndexedDB |
-| 📤 Export | 8 formats (CSV, JSON, HTML, Markdown, SQL, TSV, XML, log), the criteria stamp and the keeper/selected mark column embedded |
-| 🧭 Chrome | 8-menu menubar, resizable sidebar + output panel, command palette (`Ctrl+K`), settings dialog with flat search, guided tour + app wizard, 21 themes |
-| ♿ Accessibility | 11 switches including color-vision simulation, text scaling 90–130%, dyslexia-friendly font, large click targets |
-| 🖥️ Desktop | Windows portable + NSIS, macOS DMG + zip (arm64/x64), Linux AppImage + deb, `dupexam://` deep links, OS trash, real disk paths |
-
-## 🔍 The detection pipeline
-
-Five stages, every pair verified — size grouping → a size-salted sampled quick checksum (8 algorithms, GPU-accelerated on WebGPU) → an optional xxHash64 fast tier → the confirming full SHA-256 → optional literal byte-by-byte comparison, with optional scored similar-image matching on top. A false pair never reaches the results. The stage-by-stage contract, the mermaid diagram and the table of what each stage reads and eliminates live in the [architecture document](https://dupexam.readthedocs.io/en/latest/ARCHITECTURE-DOCUMENT/) and the [performance guide](https://dupexam.readthedocs.io/en/latest/guide/performance/).
-
----
-
-## ⌨️ Keyboard shortcuts
-
-`Ctrl+Enter` scan · `Ctrl+K` palette · `Ctrl+,` settings · `Ctrl+A` select all but keepers · `Alt+T` flip light/dark · `?` the full dialog. The complete map: [shortcuts reference](https://dupexam.readthedocs.io/en/latest/shortcuts/).
-
----
-
-## 🎨 Themes
-
-21 themes plus a custom-theme creator, four font families, text scaling and three density modes. `Alt+T` flips light/dark; `Shift+Alt+T` cycles the set. Every palette: [themes guide](https://dupexam.readthedocs.io/en/latest/guide/themes/).
-
----
-
-## ⚙️ Settings reference
-
-Ten tabs, export/import/reset, a flat search that ring-highlights the row — the one-page [settings catalog](https://dupexam.readthedocs.io/en/latest/settings/).
-
----
-
-## 🎨 Logo
-
-One source — [`public/logo.svg`](./public/logo.svg) — generates every derivative through [`scripts/gen-favicons.py`](./scripts/gen-favicons.py): the favicon suite (16/32/96/192/512 + apple-touch + mstile), the web `favicon.ico`, the desktop `icon.ico` (16–256 px, assembled and verified byte-by-byte so a degenerate icon can never kill packaging) and the transparent `splash-logo.png`. The Windows packager target reads the purpose-built `icon.ico` (16–256 px) directly; the macOS and Linux targets embed the 512 px PNG. The [logo story and usage terms](https://dupexam.readthedocs.io/en/latest/ip-notice/) live in the docs.
-
-## 📁 Project layout
-
-`src/app` (routes) · `src/components` (IDE chrome, site shell, UI primitives) · `src/lib/dupexam` (the 30-module engine) · `tests` (32 vitest suites) · `scripts` · `public` · `docs` (the Sphinx set) · `.github`. The annotated tree with a note on every file: [project-layout reference](https://dupexam.readthedocs.io/en/latest/reference/project-layout/).
-
----
-
-## 🔒 Security
-
-No network calls, no telemetry, no accounts: files are read from the handles you grant and written back only through the dispositions you confirm; settings live in `localStorage`, sessions and manifests in IndexedDB. The web app ships a restrictive CSP, a frame-buster and per-response hardening headers; the desktop shell scopes its bridge to the exact local origin and routes external links through an http(s)-only opener. The policy and the reporting channel: [SECURITY.md](./SECURITY.md) · [docs/security.md](docs/security.md) · [docs/privacy.md](docs/privacy.md).
-
-## 🧪 Testing
+To build it yourself:
 
 ```bash
-bun run check # lint + typecheck + the unit suites + the changelog gate, in one command.
+bun run icons              # regenerate the favicon/ICO suite (only needed when the logo changes)
+bun run build              # next build + copy-standalone
+bun scripts/dereference-standalone.js
+bunx electron-builder --win --publish never   # or --mac / --linux
 ```
 
-324 unit tests across 32 vitest files cover the digest cores (FIPS 180-4 SHA-256 vectors including the million-'a' stream, CRC-32, FNV-1a), the WGSL GPU mirror, the scanner and criteria compiler, the engine stages, the streaming quick-hash scheduler, the live-scan contracts, the digest cache, the ZIP writer, the selector and settings contracts, the pickers, the grants machinery, and the regression gates. The gates run on bun in CI (`bun install --frozen-lockfile` → test → build → lint → typecheck, plus the production-server smoke on port 3458).
+The app also installs as a PWA from any Chromium browser (manifest and service worker ship in `public/`); the shell and the workbench function offline.
 
-### 🚦 How a tag becomes a release
+## Testing
 
-A `v*` tag push runs the full gate (lint → typecheck → tests → the changelog gate), builds the web bundle, drafts the release with the version's changelog section, dispatches the three-OS desktop matrix (portable + installer + `checksums-<platform>.txt` per platform), and publishes only after every platform attached — a tag release never carries a timestamped source archive (the tag itself is the source). The complete walkthrough, the workflow-by-workflow table and the pipeline diagram live in the [release-workflow guide](https://dupexam.readthedocs.io/en/latest/developer/release-workflow/).
+```bash
+bun run check   # lint + typecheck + the unit suites + the changelog gate, in one command
+```
 
-## 🤝 Contributing
+351 unit tests across 35 vitest files cover the digest cores (FIPS 180-4 SHA-256 vectors including the million-'a' stream, CRC-32, FNV-1a), the WGSL GPU mirror, the scanner and criteria compiler, the engine stages, the streaming quick-hash scheduler, the digest cache, the ZIP writer, the selector and settings contracts, the pickers, the grants machinery, and regression gates. CI runs on Bun and adds a production-server smoke test.
 
-Read [CONTRIBUTING.md](./CONTRIBUTING.md) first — the quick start, the layer rules, the coding standards and the PR checklist. Community standards: [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
+## Documentation
 
-## 📄 License & citation
+The full documentation lives on [ReadTheDocs](https://dupexam.readthedocs.io/en/latest/): the getting-started and onboarding guides, the scan/disposition/recovery walkthroughs, the organizer guide, the menus and settings reference catalogs, the architecture document, and the developer pages (testing, releasing, extending).
 
-**License:** [MIT](./LICENSE) — © 2026 Hossam Magdy Balaha.
+| Page | Contents |
+| --- | --- |
+| [Getting started](https://dupexam.readthedocs.io/en/latest/getting-started/) | Install, first scan, the first-time tour |
+| [Organizer guide](https://dupexam.readthedocs.io/en/latest/guide/organizer/) | The eighteen techniques, thresholds, the preview tab |
+| [Menus reference](https://dupexam.readthedocs.io/en/latest/reference/menus-reference/) | Every menu, item, submenu and toggle |
+| [Settings reference](https://dupexam.readthedocs.io/en/latest/settings/) | Every tab and row, with defaults |
+| [Keyboard shortcuts](https://dupexam.readthedocs.io/en/latest/shortcuts/) | The complete chord map |
+| [Architecture](https://dupexam.readthedocs.io/en/latest/ARCHITECTURE-DOCUMENT/) | The engine, the state model, the deployment surfaces |
 
-**Intellectual property:** the code is open, the **ideas are not** — the concepts, architectures, interaction designs, workflows and trade dress behind DupeXam remain the author's exclusive intellectual property, and **no patent license is granted**. Read [IP_NOTICE.md](./IP_NOTICE.md) for the full plain-language statement of what is open, what is reserved, and what needs written permission.
+## Security and privacy
 
-**Credits:** every open-source component DupeXam builds on is credited by name, role and license in [ATTRIBUTION.md](./ATTRIBUTION.md).
+The workbench engine makes no network requests and collects no data: files are read from the handles you grant and written back only through the dispositions you confirm; settings live in `localStorage`, sessions and manifests in IndexedDB. The desktop shell scopes its IPC bridge to the exact local origin and routes external links through an http(s)-only opener.
 
-**Citation:** the machine-readable metadata lives in [CITATION.cff](./CITATION.cff) — cite via your tooling's "Citation" dialog or:
+The hosted GitHub Pages site (landing and download pages) is a separate surface: it carries a consent-gated Google Tag Manager measurement tag for page-visit counting and queries the GitHub Releases API to list downloads — see [docs/privacy.md](docs/privacy.md). Self-built artifacts (desktop or `bun run build`) ship no third-party scripts by construction.
+
+Policies and reporting channel: [SECURITY.md](./SECURITY.md) · [docs/security.md](docs/security.md) · [docs/privacy.md](docs/privacy.md) · [DISCLAIMER.md](./DISCLAIMER.md).
+
+## Contributing
+
+Read [CONTRIBUTING.md](./CONTRIBUTING.md) first — the quick start, the layer rules, the coding standards, and the PR checklist. Community standards: [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
+
+## Support the project
+
+DupeXam is free and stays free (MIT). If you want to say thanks, buy the author a coffee — entirely optional, a voluntary tip processed by Buy Me A Coffee, not a purchase of anything, and non-refundable by the project.
+
+<div align="center">
+
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-support%20the%20author-FFDD00?style=flat-square&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/hossammbalaha)
+
+<img src="./public/support/qr-code.png" alt="A QR code that opens the Buy Me A Coffee support page — scan it with a phone camera" width="160" height="160" />
+
+*Scan the QR with a phone camera — it opens the support page directly.*
+
+</div>
+
+## License and citation
+
+**License:** [MIT](./LICENSE) — © 2026 Hossam Magdy Balaha. The license grants the code; the DupeXam name and logo are project trademarks used to identify this software, and are not licensed for derivative branding. See [IP_NOTICE.md](./IP_NOTICE.md).
+
+**Credits:** every open-source component DupeXam builds on is credited by name, role, and license in [ATTRIBUTION.md](./ATTRIBUTION.md).
+
+Citation metadata lives in [CITATION.cff](./CITATION.cff):
 
 ```bibtex
 @software{Balaha_DupeXam,
@@ -235,44 +139,17 @@ Read [CONTRIBUTING.md](./CONTRIBUTING.md) first — the quick start, the layer r
 }
 ```
 
-## 👤 Author
+## Author
 
-<div align="center">
+**Hossam Magdy Balaha** — AI researcher and senior full-stack / cross-platform engineer. Ph.D. candidate and Graduate Teaching Assistant (Bioengineering, University of Louisville); Assistant Lecturer (Mansoura University). Up-to-date CV: [hossambalaha.github.io](https://hossambalaha.github.io/).
 
-### Hossam Magdy Balaha
+| | |
+| --- | --- |
+| Website / CV | [hossambalaha.github.io](https://hossambalaha.github.io/) |
+| Email | [h3ossam@gmail.com](mailto:h3ossam@gmail.com) |
+| GitHub | [github.com/HossamBalaha](https://github.com/HossamBalaha) |
+| Google Scholar | [scholar.google.com/…/S_EDE0QAAAAJ](https://scholar.google.com/citations?user=S_EDE0QAAAAJ&hl=en) |
+| ORCID | [orcid.org/0000-0002-0686-4411](https://orcid.org/0000-0002-0686-4411) |
+| LinkedIn | [linkedin.com/in/hossam-magdy-balaha](https://www.linkedin.com/in/hossam-magdy-balaha) |
 
-AI researcher & senior full-stack / cross-platform engineer · Ph.D. candidate & Graduate Teaching Assistant (Bioengineering, University of Louisville) · Assistant Lecturer (Mansoura University) · medical image analysis, deep learning & explainable-AI researcher, engineer, and educator — h-index 30 with 3,000+ citations (Google Scholar, Dec 2026), Top 2% Scientists Globally (2025 & 2026), Top-1000 Scholar 2026, UofL Student Champion 2025–2026, ICPR 2024 Best Student Paper, author of "The AI Starter Kit: From Data to Models with Python, Vol. 1" (KDP, 2025) and "Statistical Inference for Artificial Intelligence Experiments, Vol. 1" (KDP, 2026).
-
-**Degrees, appointments, publications, and citation metrics change over time — the up-to-date CV is always at [hossambalaha.github.io](https://hossambalaha.github.io/).**
-
-|                     |                                                                                                   |
-|---------------------|---------------------------------------------------------------------------------------------------|
-| 🌐 **Website / CV** | [hossambalaha.github.io](https://hossambalaha.github.io/)                                         |
-| 📧 **Email**        | [h3ossam@gmail.com](mailto:h3ossam@gmail.com)                                                     |
-| 🐙 **GitHub**       | [github.com/HossamBalaha](https://github.com/HossamBalaha)                                        |
-| 🎓 **Google Scholar** | [scholar.google.com/…/S_EDE0QAAAAJ](https://scholar.google.com/citations?user=S_EDE0QAAAAJ&hl=en) |
-| 🆔 **ORCiD**       | [orcid.org/0000-0002-0686-4411](https://orcid.org/0000-0002-0686-4411)                            |
-| 💼 **LinkedIn**     | [linkedin.com/in/hossam-magdy-balaha](https://www.linkedin.com/in/hossam-magdy-balaha)            |
-
-</div>
-
----
-
-<div align="center">
-
-**⭐ If DupeXam helps you, please star the repo — it helps others find it.**
-
-DupeXam is free and stays free (MIT). If it saves you disk space and you want to say
-thanks: [☕ buy me a coffee](https://www.buymeacoffee.com/hossammbalaha) — entirely optional, never required. The Help
-menu's **Support The Project ☕** item opens the in-app coffee-QR dialog, and the site footer carries
-the same QR — click the footer's small QR to open an enlarged, phone-scannable viewer.
-
-<div align="center">
-  <a href="https://www.buymeacoffee.com/hossammbalaha" title="Support the project — an optional coffee on Buy Me A Coffee">
-    <img src="./public/support/qr-code.png" alt="The DupeXam support QR — scan it with a phone camera to open the Buy Me A Coffee page" width="140" height="140"/>
-  </a>
-</div>
-
-Made with ❤️ by [Hossam Magdy Balaha](https://hossambalaha.github.io/)
-
-</div>
+If DupeXam helps you, please star the repository — it helps others find it. Made by [Hossam Magdy Balaha](https://hossambalaha.github.io/).

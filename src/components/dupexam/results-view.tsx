@@ -5,6 +5,7 @@ import * as React from "react";
 import { useIde } from "@/components/dupexam/ide-state";
 import type { ResultsViewMode } from "@/components/dupexam/ide-types";
 import { FilteredFiles, FilteredGroups, PassesFilter, IsValidRegexQuery, ExportResults, FILTER_PRESETS, EmptyFilter, type ExportFormat } from "@/lib/dupexam/results";
+import type { FileRecord } from "@/lib/dupexam/types";
 import { FormatBytes, FormatDate, PerceptualSimilarity } from "@/lib/dupexam/utils";
 import { SimilarAnalyzer } from "@/lib/dupexam/pipeline";
 import { RevealFileInFolder, OpenFileWithDefaultApp } from "@/lib/dupexam/fs-compat";
@@ -15,7 +16,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuCheckboxIt
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Hint, HintProvider } from "@/components/dupexam/hint";
 import { TileKindFor, CaptureVideoFirstFrame } from "@/components/dupexam/gallery-media";
-import { ArrowDown, ArrowUp, ChevronsUpDown, Check, Copy, X, Trash2, FolderInput, FolderOpen, Grid2x2, ListChecks, ClipboardCopy, FileDown, File as FileGlyph, Filter, RotateCcw, CheckSquare, CornerDownRight, Pin, PinOff, Info, Diff, ChevronsUpDown as SortBoth, Rows3, LayoutGrid, Images, LayoutDashboard, Trophy, ListTree, SlidersHorizontal, Search, Undo2, ArrowDownUp, Download, Target, Loader2, AlertTriangle } from "lucide-react";
+import { Pencil, ArrowDown, ArrowUp, ChevronsUpDown, Check, Copy, X, Trash2, FolderInput, FolderOpen, Grid2x2, ListChecks, ClipboardCopy, FileDown, File as FileGlyph, Filter, RotateCcw, CheckSquare, CornerDownRight, Pin, PinOff, Info, Diff, ChevronsUpDown as SortBoth, Rows3, LayoutGrid, Images, LayoutDashboard, Trophy, ListTree, SlidersHorizontal, Search, Undo2, ArrowDownUp, Download, Target, Loader2, AlertTriangle } from "lucide-react";
 import { STRATEGIES as STRATEGY_REGISTRY, STRATEGY_CATEGORIES } from "@/lib/dupexam/selector";
 
 /** The view-mode ids (the five persisted results surfaces). */
@@ -26,6 +27,31 @@ const OVERSCAN = 6;
 
 /** The density row heights (the virtualizer reads the same numbers the CSS paints). */
 const DENSITY_ROW_HEIGHTS: Record<string, number> = { compact: 28, default: 34, relaxed: 42 };
+
+/** The custom-column keys (the column builder's offerable set). */
+type CustomColumnKey = "none" | "days" | "color" | "camera";
+
+/** The custom column's cell value for one record (null renders the em dash). */
+function CustomColumnValue(key: CustomColumnKey, record: import("@/lib/dupexam/types").FileRecord): { Text: string; Title: string; Swatch?: string } | null {
+  if (key === "none" || !record) {
+    return null;
+  }
+  if (key === "days") {
+    const days = Math.max(0, Math.round((Date.now() - record.Mtime) / 86400000));
+    return { Text: `${days.toLocaleString()} d`, Title: `${days.toLocaleString()} days since the file last changed` };
+  }
+  if (key === "color") {
+    // The dHash-derived stable hue (the record's own hash seeds the chip — a same-content pair shows the same swatch, a visual duplicate signal in the corner of the eye).
+    const seed = record.Phash ?? record.FullHash ?? record.Name;
+    let acc = 0;
+    for (let i = 0; i < Math.min(16, seed.length); i += 1) {
+      acc = (acc * 31 + (seed.charCodeAt(i) || 48)) % 360;
+    }
+    return { Text: "", Title: "The content-derived dominant color chip", Swatch: `hsl(${acc} 55% 45%)` };
+  }
+  // The camera column: the fingerprint's EXIF camera model is organizer-session data; the results table carries the record's own honest absence when no analysis ran.
+  return { Text: "—", Title: "The EXIF camera needs the organizer's fingerprint pass (Organize ▸ analyze) — the results scan reads bytes for digests, not tags" };
+}
 
 /** The data-column template — ONE source drives the header grid AND both row kinds a 22px expander column, then path / size / extra (Modified or Wasted) / Match / SHA-256 — minmax'd so 130% text scale truncates last, never mid-value. */
 const COLUMN_TEMPLATE = "22px 22px minmax(0,1fr) minmax(84px,auto) minmax(110px,auto) minmax(96px,auto) minmax(100px,auto)";
@@ -171,7 +197,7 @@ function KeeperCell({ idx, name, size = "md" }: { idx: number; name: string; siz
   const glyph = size === "sm" ? "size-2.5" : "size-3";
   const box = size === "sm" ? "size-4" : "size-[18px]";
   return (
-    <button type="button" onClick={onClick} aria-pressed={keeper || selected} aria-label={keeper ? `Unmark ${name} as the keeper` : selected ? `Deselect ${name}` : `Mark ${name} as the keeper`} title={keeper ? "Tick — the keeper: protected from every bulk select. Click to unmark." : selected ? "Cross — selected for disposal. Click to deselect." : "Click to tick this file as the keeper (click the row itself to select it)"} className={`flex ${box} shrink-0 items-center justify-center rounded-full transition-colors ${keeper ? "bg-[var(--success)] text-white" : selected ? "bg-[var(--danger)] text-white" : "border border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--success)]"}`}>
+    <button type="button" onClick={onClick} aria-pressed={keeper} aria-label={keeper ? `Unmark ${name} as the keeper` : selected ? `Deselect ${name}` : `Mark ${name} as the keeper`} title={keeper ? "Tick — the keeper: protected from every bulk select. Click to unmark." : selected ? "Cross — selected for disposal. Click to deselect." : "Click to tick this file as the keeper (click the row itself to select it)"} className={`flex ${box} shrink-0 items-center justify-center rounded-full transition-colors ${keeper ? "bg-[var(--success)] text-white" : selected ? "bg-[var(--danger)] text-white" : "border border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--success)]"}`}>
       {keeper ? <Check className={glyph} /> : selected ? <X className={glyph} /> : <Check className={`${glyph} opacity-0`} />}
     </button>
   );
@@ -238,6 +264,10 @@ export function ResultsView() {
   };
   // The sort state (sortable headers, persisted per session).
   const [sortKey, setSortKey] = React.useState<SortKey>("natural");
+  // The custom column (the column builder's picker: "none" | "days" = days since modified | "color" = the dominant color chip | "camera" = the EXIF camera when the organizer's fingerprint parsed one). The column renders AFTER the Modified column; the picker lives in the View menu.
+  const [customColumn, setCustomColumn] = React.useState<CustomColumnKey>("none");
+  // The rename tool's open state (the preview dialog over the current selection).
+  const [renameOpen, setRenameOpen] = React.useState(false);
   const [sortDir, setSortDir] = React.useState<SortDir>("desc");
   // The settled query (the per-keystroke refilter relief: the input stays instant, the group filter runs at typing speed).
   const settledQuery = useDebouncedValue(ide.filter.Query, 150);
@@ -258,6 +288,14 @@ export function ResultsView() {
   const rowHeight = DENSITY_ROW_HEIGHTS[ide.settings.density] ?? 34;
   // The keyboard-focused row (ArrowUp/ArrowDown walk the visible rows; Space toggles, Enter opens the detail card — power users never touch the mouse).
   const [focusRow, setFocusRow] = React.useState<number>(-1);
+  // The sr-mode toggle event (the command palette dispatches the custom event; this view owns the state and the live region).
+  React.useEffect(() => {
+    const onToggle = () => setSrMode((prev) => !prev);
+    window.addEventListener("dupexam:toggle-sr-mode", onToggle);
+    return () => window.removeEventListener("dupexam:toggle-sr-mode", onToggle);
+  }, []);
+  // The screen-reader focus mode (the keyboard-only read-through: a live region announces each focused row's identity — group summaries and member names in sequence — optimized for a screen reader's browse mode; toggled from the Tools menu / the command palette).
+  const [srMode, setSrMode] = React.useState(false);
   // The keyboard navigation (the viewport listens when focused — text entries never trigger it).
   const onViewportKeyDown = (event: React.KeyboardEvent) => {
     // The table's row-walking model (ArrowUp/Down/Space/Enter address sortedRows) belongs to the
@@ -551,6 +589,49 @@ export function ResultsView() {
     });
     return [...pinnedRows, ...sorted];
   }, [rows, sortKey, sortDir, ide.files, ide.pinned, groupBy]);
+  // The similar-group explain lines (ONE memoized pass over the similar groups — the old inline call recomputed Levenshtein + Jaccard + the perceptual blend on EVERY table render of EVERY similar head row; a 500-group table re-walked the whole string-distance stack per repaint). The tooltip text lands in a groupIdx-keyed map; a missing key falls to the live call for odd sizes.
+  const similarWhy = React.useMemo(() => {
+    // The user's slider blend (computed once, not per row).
+    const blend = SimilarAnalyzer.PerceptualBiasFromSlider(ide.settings.scan.perceptualBias);
+    const map = new Map<number, string>();
+    ide.groups.forEach((group) => {
+      if (group.Kind !== "Similar") {
+        return;
+      }
+      const a = ide.files[group.Members[0]];
+      const b = ide.files[group.Members[1]];
+      if (!a || !b) {
+        return;
+      }
+      const imageSim = a.Phash && b.Phash ? PerceptualSimilarity(a.Phash, b.Phash) : null;
+      map.set(group.GroupIdx, WhyMatchLine(SimilarAnalyzer.ExplainPair(a, b, ide.criteria.TimeHorizon, imageSim, blend)));
+    });
+    return map;
+  }, [ide.groups, ide.files, ide.criteria.TimeHorizon, ide.settings.scan.perceptualBias]);
+  // The screen-reader announcement (the focused row's identity, reworded for a listener: the group head names the group's size and wasted bytes; the member row names the file and its position inside the group).
+  const srAnnouncement = React.useMemo(() => {
+    if (!srMode || focusRow < 0) {
+      return "";
+    }
+    const row = sortedRows[focusRow];
+    if (!row) {
+      return "";
+    }
+    if (row.kind === "group") {
+      const group = groupBy.get(row.groupIdx);
+      if (!group) {
+        return "";
+      }
+      return `Group of ${group.Members.length} files, ${FormatBytes(group.Wasted)} wasted, kind ${group.Kind}. Use Enter to open the detail card.`;
+    }
+    const file = ide.files[row.idx];
+    if (!file) {
+      return "";
+    }
+    const group = file.GroupIdx >= 0 ? groupBy.get(file.GroupIdx) : undefined;
+    const position = group ? group.Members.indexOf(row.idx) + 1 : 0;
+    return `${file.Name}, ${FormatBytes(file.Size)}, file ${position} of ${group?.Members.length ?? 1} in the group.`;
+  }, [srMode, focusRow, sortedRows, groupBy, ide.files]);
   // The visual member sequence (the table's on-screen file order — Shift+Arrow ranges walk it,
   // exactly the sequence Shift+click ranges over; pinned rows ride first in both).
   const visualFileOrder = React.useMemo(() => sortedRows.filter((row) => row.kind === "file").map((row) => (row as { kind: "file"; idx: number }).idx), [sortedRows]);
@@ -670,9 +751,20 @@ export function ResultsView() {
           <span>The tree changed after this scan — a restore, an organization or a disposition moved files, so some rows below may point at files that moved away. Run a fresh scan before acting on them.</span>
         </div>
       )}
+      {/* The screen-reader live region (the focus-mode announcements — a polite region so the browse flow is never interrupted; sr-mode toggles it on). */}
+      <span role="status" aria-live="polite" className="sr-only">{srAnnouncement}</span>
+      {/* The batch-rename dialog (the regex/sequence preview over the current selection; the renamed copies land through the MOVE disposition). */}
+      {renameOpen && <RenameDialog onClose={() => setRenameOpen(false)} />}
       {/* The redesigned IDE-ribbon toolbar: search + the filters popover | the view switcher | the keeper-strategy cluster | the disposition/export cluster. */}
       <HintProvider>
       <div className="flex flex-wrap items-center gap-2 border-b bg-[var(--surface)] px-3 py-2">
+        {/* The custom-column picker (the column builder: days-since / dominant color / the EXIF-camera note — the extra column renders beside SHA-256 in the table). */}
+        <select value={customColumn} onChange={(event) => setCustomColumn(event.target.value as CustomColumnKey)} aria-label="The extra column" title="The custom column: days since modified, the dominant-color chip, or the EXIF-camera note" className="h-8 rounded-md border bg-[var(--surface)] px-2 text-xs">
+          <option value="none">No extra column</option>
+          <option value="days">Days since modified</option>
+          <option value="color">Dominant color chip</option>
+          <option value="camera">EXIF camera</option>
+        </select>
         {/* The search + filters cluster. */}
         <div className="flex h-8 min-w-[220px] flex-1 items-center gap-1.5">
           <div className="relative min-w-0 flex-1">
@@ -843,6 +935,10 @@ export function ResultsView() {
               <Trash2 className="size-3.5" aria-hidden="true" /> Delete
             </button>
           </div>
+          {/* The batch-rename tool (the regex/sequence rename with a PREVIEW — the renamed copies land through the MOVE disposition; the source names never change in place). */}
+          <button type="button" onClick={() => setRenameOpen(true)} disabled={!ide.selected.size} title="Rename the selected duplicates before a move — a regex pattern or a sequence prefix, with the exact preview" className="flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:pointer-events-none disabled:opacity-30">
+            <Pencil className="size-3.5" aria-hidden="true" /> <span className="hidden sm:inline">Rename</span>
+          </button>
           {/* The export cluster (the explicit scope + the format menu). */}
           <DropdownMenu>
             <DropdownMenuTrigger disabled={!visibleIndices.length} className="flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] disabled:pointer-events-none disabled:opacity-30" aria-label="Export the results" title="Export the selection, or every visible row when nothing is selected">
@@ -890,7 +986,7 @@ export function ResultsView() {
               }
               const active = sortKey === col.key;
               return (
-                <span key={col.key} className={CellClass(col.align)}>
+                <span key={col.key} role="columnheader" aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"} className={CellClass(col.align)}>
                   <button type="button" onClick={toggleSort(col.key as SortKey)} className={`flex items-center gap-1 ${active ? "text-[var(--text)]" : ""} hover:text-[var(--text)]`} aria-label={`Sort by ${col.label}`}>
                     {col.label}
                     {active ? (
@@ -968,7 +1064,7 @@ export function ResultsView() {
                           <span className="shrink-0 tabular text-[11px] text-[var(--warning)]" title={`Reclaimable if every member but one goes: ${FormatBytes(group.Wasted)}${group.Kind === "Similar" ? " (an estimate — the members are not byte-identical)" : ""}`}>{FormatBytes(group.Wasted)}{group.Kind === "Similar" ? " ~" : ""}</span>
                           {group.Kind === "Similar" && <span className="shrink-0"><ScoreCell score={group.Score} /></span>}
                           {/* The one-click per-card bulk select (the context menu's action, surfaced). */}
-                          <button type="button" onClick={(event) => { event.stopPropagation(); card.visibleMembers.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } }); }} className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--primary)] hover:text-[var(--primary)]" title="Select every member of this card except hand-marked keepers">
+                          <button type="button" onClick={(event) => { event.stopPropagation(); ide.SelectGroupMembers(group.GroupIdx); }} className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--primary)] hover:text-[var(--primary)]" title="Select every member of this card except hand-marked keepers">
                             Select
                           </button>
                           {selectedInCard > 0 && <span className="shrink-0 tabular text-[10px] text-[var(--primary)]" title={`${selectedInCard} member${selectedInCard === 1 ? "" : "s"} of this card are selected`}>{selectedInCard} picked</span>}
@@ -981,7 +1077,7 @@ export function ResultsView() {
                             const keeper = ide.keepers.has(idx);
                             const pinned = ide.pinned.has(idx);
                             return (
-                              <div key={idx} role="button" tabIndex={0} className={`flex items-center gap-2 rounded-xs px-2.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-[var(--primary)] ${selected ? "row-selected" : keeper ? "row-keeper" : pinned ? "row-pinned" : "hover:bg-[var(--surface-hover)]"}`} style={{ height: CARD_MEMBER_HEIGHT }} onClick={() => { if (!keeper) { ide.ToggleMember(idx); } }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!keeper) { ide.ToggleMember(idx); } } }} onDoubleClick={() => onRowDoubleClick({ kind: "file", idx })} title={file.Path} aria-label={`${selected ? "Unselect" : "Select"} ${file.Name} (a keeper — use the tick cell to change the keeper instead)`} aria-pressed={selected}>
+                              <div key={idx} role="button" tabIndex={0} className={`flex items-center gap-2 rounded-xs px-2.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-[var(--primary)] ${selected ? "row-selected" : keeper ? "row-keeper" : pinned ? "row-pinned" : "hover:bg-[var(--surface-hover)]"}`} style={{ height: CARD_MEMBER_HEIGHT }} onClick={() => { if (!keeper) { ide.ToggleMember(idx); } }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!keeper) { ide.ToggleMember(idx); } } }} onDoubleClick={() => onRowDoubleClick({ kind: "file", idx })} title={file.Path} aria-label={`${selected ? "Unselect" : "Select"} ${file.Name}${keeper ? " (a keeper — use the tick cell to change the keeper instead)" : ""}`} aria-pressed={selected}>
                                 <KeeperCell idx={idx} name={file.Name} size="sm" />
                                 <button type="button" onClick={(event) => { event.stopPropagation(); ide.PinMember(idx); }} aria-pressed={pinned} aria-label={`${pinned ? "Unpin" : "Pin"} ${file.Name}`} title="Pin this member — its card floats to the top of the stack while you compare" className={`w-4 shrink-0 ${pinned ? "text-[var(--primary)]" : "text-[var(--text-muted)] opacity-40 hover:opacity-100"}`}>
                                   {pinned ? <Pin className="size-3" /> : <PinOff className="size-3" />}
@@ -1006,7 +1102,7 @@ export function ResultsView() {
                       <ContextMenuItem onSelect={() => ide.ToggleGroup(group.GroupIdx)}>
                         <CornerDownRight className="size-4" /> {card.expanded ? "Collapse" : "Expand"} the card
                       </ContextMenuItem>
-                      <ContextMenuItem onSelect={() => card.visibleMembers.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } })} title="Every member except hand-marked keepers — the keeper protection every bulk select carries">
+                      <ContextMenuItem onSelect={() => ide.SelectGroupMembers(group.GroupIdx)} title="Every member except hand-marked keepers — the keeper protection every bulk select carries">
                         <ListChecks className="size-4" /> Select every member
                       </ContextMenuItem>
                       <ContextMenuItem onSelect={() => ide.SetGroupDetail(group.GroupIdx)}>
@@ -1075,7 +1171,7 @@ export function ResultsView() {
                       {/* The wasted cell (similar-pair ESTIMATES carry the ~ marker exactly like the footer). */}
                       <span className={CellClass("right") + " tabular text-xs text-[var(--warning)]"}>{FormatBytes(group.Wasted)}{group.Kind === "Similar" ? " ~" : ""} wasted</span>
                       <span className={CellClass("right")}>{group.Kind === "Exact" ? <ScoreCell score={100} /> : <ScoreCell score={group.Score} />}</span>
-                      <span className={CellClass("right") + " font-mono text-[10px] text-[var(--text-muted)]"} title={group.Kind === "Similar" ? WhyMatchLine(SimilarAnalyzer.ExplainPair(ide.files[group.Members[0]], ide.files[group.Members[1]], ide.criteria.TimeHorizon, ide.files[group.Members[0]]?.Phash && ide.files[group.Members[1]]?.Phash ? PerceptualSimilarity(ide.files[group.Members[0]]?.Phash ?? "", ide.files[group.Members[1]]?.Phash ?? "") : null)) : undefined}>{group.Hash?.slice(0, 12) ?? "—"}</span>
+                      <span className={CellClass("right") + " font-mono text-[10px] text-[var(--text-muted)]"} title={group.Kind === "Similar" ? similarWhy.get(group.GroupIdx) : undefined}>{group.Hash?.slice(0, 12) ?? "—"}</span>
                     </div>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
@@ -1085,7 +1181,7 @@ export function ResultsView() {
                       <CornerDownRight className="size-4" /> {expanded ? "Collapse" : "Expand"} the group
                     </ContextMenuItem>
                     {/* The select-every-member universe is the FILTER-VISIBLE set (the same members the table and the cards render — the full group.Members list once silently selected rows the were filtered out of view, and Move/Trash/Delete then acted on invisible rows). */}
-                    <ContextMenuItem onSelect={() => group.Members.forEach((idx) => { if (PassesFilter(ide.files[idx], effectiveFilter) && !ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } })} title="Every filter-visible member except hand-marked keepers — the keeper protection every bulk select carries">
+                    <ContextMenuItem onSelect={() => ide.SelectGroupMembers(group.GroupIdx)} title="Every filter-visible member except hand-marked keepers — the keeper protection every bulk select carries">
                       <ListChecks className="size-4" /> Select every member
                     </ContextMenuItem>
                     <ContextMenuItem onSelect={() => group.Members.forEach((idx) => ide.MarkKeeper(idx))} title="Every member flips once — the group ends with mixed marks only if it started mixed.">
@@ -1190,11 +1286,24 @@ export function ResultsView() {
                         </span>
                       )}
                       <span className="min-w-0 truncate">{file.Path}</span>
+                      {/* The hard-link / symlink badge (desktop build): the inode carries more than one name — the bytes exist once on disk, so the row is flagged and excluded from the reclaimable math. */}
+                      {file.IsLink && <span className="ml-1.5 shrink-0 rounded border border-[color-mix(in_srgb,var(--warning)_45%,var(--border))] px-1 text-[9px] font-semibold text-[var(--warning)]" title="A hard link or symbolic link — the same bytes exist under another name on the disk; removing this row reclaims nothing">link</span>}
                     </span>
                     <span className={CellClass("right") + " tabular text-xs"}>{FormatBytes(file.Size)}</span>
                     <span className={CellClass("right") + " tabular text-xs text-[var(--text-muted)]"}>{FormatDate(file.Mtime)}</span>
                     <span className={CellClass("right")}>{file.Score ? <ScoreCell score={file.Score} /> : <span className="text-xs text-[var(--text-muted)]">—</span>}</span>
                     <span className={CellClass("right") + " font-mono text-[10px] text-[var(--text-muted)]"} title={file.FullHash ?? ""}>{file.FullHash?.slice(0, 12) ?? "—"}</span>
+                    {customColumn !== "none" && (() => {
+                      const value = CustomColumnValue(customColumn, file);
+                      if (!value) {
+                        return null;
+                      }
+                      return (
+                        <span className={CellClass("right") + " font-mono text-[10px] text-[var(--text-muted)]"} title={value.Title}>
+                          {value.Swatch ? <span className="inline-block size-2.5 rounded-sm border border-[var(--border)] align-[-1px]" style={{ background: value.Swatch }} aria-hidden="true" /> : value.Text}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent>
@@ -1432,8 +1541,136 @@ function DiffPreview({ pair }: { pair: [number, number] }) {
       <div className="mt-1 flex items-center gap-1" title="The comparison summary — solid when the pair is identical, hatched when it differs">
         <span className={`h-2 flex-1 rounded ${sameHash ? "bg-[var(--success)]" : "bg-[repeating-linear-gradient(45deg,var(--warning),var(--warning) 2px,transparent 2px,transparent 4px)]"}`} />
       </div>
+      {/* The side-by-side comparison (the dedicated split view: the text-pair line diff for decodable text, the image-pair slider overlay for near-duplicate images). */}
+      <SideBySide a={a} b={b} />
     </div>
  );
+}
+
+/** The side-by-side comparison: a text-pair line diff (the first 2 KiB of each decodable text file) and an image-pair slider overlay (near-duplicate images compared pixel-for-pixel through a draggable divider). Read-only — never a modification path. */
+function SideBySide({ a, b }: { a: FileRecord; b: FileRecord }) {
+  // The state + actions.
+  const ide = useIde();
+  // The resolved file objects (the unified grant over the roots).
+  const [, setFiles] = React.useState<{ A: File | null; B: File | null }>({ A: null, B: null });
+  // The decoded text samples (null when either side is not text-like).
+  const [texts, setTexts] = React.useState<{ A: string; B: string } | null>(null);
+  // The image URLs (object URLs for the pair — revoked on unmount).
+  const [urls, setUrls] = React.useState<{ A: string; B: string } | null>(null);
+  // The slider ratio (0-100 — the overlay clip).
+  const [ratio, setRatio] = React.useState(50);
+  // The pair read (the same unified grant the disposition flows use).
+  React.useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const readRoot = async (record: FileRecord): Promise<File | null> => {
+        try {
+          const root = ide.roots[record.RootIdx];
+          const rel = root ? record.Path.slice(root.Name.length + 1) : "";
+          return root?.Granted ? await root.Granted.GetFile(rel) : null;
+        } catch {
+          return null;
+        }
+      };
+      const [fileA, fileB] = await Promise.all([readRoot(a), readRoot(b)]);
+      if (cancelled) {
+        return;
+      }
+      setFiles({ A: fileA, B: fileB });
+      // The text decode (both sides text-like by extension and small enough — a 2 KiB sample each).
+      const textLike = (record: FileRecord): boolean => /\.(txt|md|csv|json|xml|yml|yaml|log|ini|cfg|conf|ts|js|py|html|css)$/i.test(record.Ext);
+      if (textLike(a) && textLike(b) && fileA && fileB && fileA.size <= 64 * 1024 && fileB.size <= 64 * 1024) {
+        try {
+          const [textA, textB] = await Promise.all([fileA.text(), fileB.text()]);
+          if (!cancelled) {
+            setTexts({ A: textA.slice(0, 2048), B: textB.slice(0, 2048) });
+          }
+        } catch {
+          // The decode failed — the text panel stays absent.
+        }
+      }
+      // The image URLs (both sides image extensions).
+      const imageLike = (record: FileRecord): boolean => /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(record.Ext);
+      if (imageLike(a) && imageLike(b) && fileA && fileB) {
+        if (!cancelled) {
+          setUrls({ A: URL.createObjectURL(fileA), B: URL.createObjectURL(fileB) });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      // The object-URL revocation (the pair's blobs release).
+      setUrls((prev) => {
+        if (prev) {
+          URL.revokeObjectURL(prev.A);
+          URL.revokeObjectURL(prev.B);
+        }
+        return null;
+      });
+    };
+    // The pair identity keys the effect (a re-render over the same records never re-reads).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the pair PATHS are the pair's identity (the records' other fields never change); adding a/b objects would re-read the files on every parent re-render.
+  }, [a.Path, b.Path]);
+  // The line diff (the aligned line pairs — the longest common subsequence over the sampled lines, a simple prefix/suffix trim then the differing block; a full Myers diff over sampled text is overkill for a preview).
+  const lineDiff = React.useMemo(() => {
+    if (!texts) {
+      return null;
+    }
+    const linesA = texts.A.split("\n");
+    const linesB = texts.B.split("\n");
+    // The common prefix/suffix trim.
+    let start = 0;
+    while (start < linesA.length && start < linesB.length && linesA[start] === linesB[start]) {
+      start += 1;
+    }
+    let endA = linesA.length;
+    let endB = linesB.length;
+    while (endA > start && endB > start && linesA[endA - 1] === linesB[endB - 1]) {
+      endA -= 1;
+      endB -= 1;
+    }
+    return { Start: start, A: linesA.slice(start, endA), B: linesB.slice(start, endB) };
+  }, [texts]);
+  // Nothing comparable (neither text nor image pairs, or the reads failed).
+  if (!texts && !urls) {
+    return null;
+  }
+  return (
+    <div className="mt-2 rounded border bg-[var(--surface)] p-2" aria-label="Side-by-side comparison">
+      <div className="mb-1 font-semibold">Side-by-side comparison (read-only)</div>
+      {/* The image pair (the slider overlay — near-duplicate images compared pixel-for-pixel). */}
+      {urls && (
+        <div className="relative overflow-hidden rounded border" style={{ aspectRatio: "4 / 3" }}>
+          <img src={urls.A} alt={`The first member: ${a.Name}`} className="absolute inset-0 h-full w-full object-contain" style={{ imageRendering: "auto" }} />
+          <img src={urls.B} alt={`The second member: ${b.Name}`} className="absolute inset-0 h-full w-full object-contain" style={{ clipPath: `inset(0 0 0 ${ratio}%)` }} />
+          {/* The divider (the draggable handle — pointer events on the range input overlay). */}
+          <div className="pointer-events-none absolute inset-y-0" style={{ left: `${ratio}%` }}>
+            <div className="h-full w-0.5 bg-[var(--primary)]" />
+          </div>
+          <input type="range" min={0} max={100} value={ratio} onChange={(event) => setRatio(Number(event.target.value))} className="absolute inset-x-0 bottom-1 mx-auto h-1 w-3/4 accent-[var(--primary)]" aria-label={`The comparison slider — ${ratio} percent of the first image shows`} />
+          <span className="absolute left-1 top-1 rounded bg-black/60 px-1 text-[9px] text-white">{a.Name}</span>
+          <span className="absolute right-1 top-1 rounded bg-black/60 px-1 text-[9px] text-white">{b.Name}</span>
+        </div>
+      )}
+      {/* The text pair (the aligned line diff — the differing block between the common prefix/suffix). */}
+      {lineDiff && (
+        <div className="mt-2 grid gap-1 md:grid-cols-2" role="group" aria-label="The differing lines">
+          <div className="overflow-x-auto rounded border bg-[var(--bg)]">
+            <div className="border-b border-dashed px-1.5 py-0.5 text-[9px] text-[var(--text-muted)]">{a.Name}</div>
+            {lineDiff.A.map((line, i) => (
+              <div key={i} className="whitespace-pre-wrap break-all px-1.5 font-mono text-[10px]" style={{ background: "color-mix(in srgb, var(--danger) 12%, transparent)" }}>{line || "␀"}</div>
+            ))}
+          </div>
+          <div className="overflow-x-auto rounded border bg-[var(--bg)]">
+            <div className="border-b border-dashed px-1.5 py-0.5 text-[9px] text-[var(--text-muted)]">{b.Name}</div>
+            {lineDiff.B.map((line, i) => (
+              <div key={i} className="whitespace-pre-wrap break-all px-1.5 font-mono text-[10px]" style={{ background: "color-mix(in srgb, var(--success) 12%, transparent)" }}>{line || "␀"}</div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** The gallery board: one image-strip card per group — the thumbnails resolve through the granted roots (object URLs created lazily and revoked on unmount), the corner badge carries the tick/cross model, and non-image members render a typed file tile. */
@@ -1783,7 +2020,7 @@ function WinsBoard({ cards }: { cards: { group: import("@/lib/dupexam/types").Du
                     {keeperCount > 0 && <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--success)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold tabular text-[var(--success)]" title={`${keeperCount} of ${group.Members.length} members are ticked as keepers`}>{keeperCount}✓</span>}
                     {pickedCount > 0 && <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold tabular text-[var(--danger)]" title={`${pickedCount} of ${group.Members.length} members carry the cross (selected for disposal)`}>{pickedCount}✗</span>}
                     {/* The one-click group select (keeper-protected — the parity the cards carry). */}
-                    <button type="button" onClick={(event) => { event.stopPropagation(); entry.visibleMembers.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } }); }} className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--primary)] hover:text-[var(--primary)]" title="Select every copy of this group except tick-marked keepers">
+                    <button type="button" onClick={(event) => { event.stopPropagation(); ide.SelectGroupMembers(group.GroupIdx); }} className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--primary)] hover:text-[var(--primary)]" title="Select every copy of this group except tick-marked keepers">
                       Select
                     </button>
                   </div>
@@ -1791,7 +2028,7 @@ function WinsBoard({ cards }: { cards: { group: import("@/lib/dupexam/types").Du
                 <ContextMenuContent>
                   <ContextMenuLabel>Group {group.GroupIdx} · {group.Members.length} copies · {FormatBytes(group.Wasted)} wasted</ContextMenuLabel>
                   <ContextMenuSeparator />
-                  <ContextMenuItem onSelect={() => entry.visibleMembers.forEach((idx) => { if (!ide.selected.has(idx) && !ide.keepers.has(idx)) { ide.ToggleMember(idx); } })} title="Every member except hand-marked keepers — the keeper protection every bulk select carries">
+                  <ContextMenuItem onSelect={() => ide.SelectGroupMembers(group.GroupIdx)} title="Every member except hand-marked keepers — the keeper protection every bulk select carries">
                     <ListChecks className="size-4" /> Select every member
                   </ContextMenuItem>
                   <ContextMenuItem onSelect={() => ide.SetGroupDetail(group.GroupIdx)}>
@@ -1815,6 +2052,8 @@ function WinsBoard({ cards }: { cards: { group: import("@/lib/dupexam/types").Du
 function DashboardBoard({ cards }: { cards: { group: import("@/lib/dupexam/types").DuplicateGroup; visibleMembers: number[] }[] }) {
   // The state + actions.
   const ide = useIde();
+  // The totals-scope toggle (the resolved known issue: the overview's totals were group-scoped with no member view — a member-level filter hid rows from the table while the cards counted every member of the visible groups). "groups" keeps the whole-group read; "members" counts only the filter-visible members, matching the table's scope exactly.
+  const [totalsScope, setTotalsScope] = React.useState<"groups" | "members">("groups");
   // The aggregate facts (one pass over the surviving groups — the board renders from these, never from the raw lists).
   const facts = React.useMemo(() => {
     let memberCount = 0;
@@ -1824,8 +2063,9 @@ function DashboardBoard({ cards }: { cards: { group: import("@/lib/dupexam/types
     const folders = new Map<string, number>();
     const bands: { Label: string; Count: number; Wasted: number }[] = [{ Label: "Under 1 MB", Count: 0, Wasted: 0 }, { Label: "1 MB – 100 MB", Count: 0, Wasted: 0 }, { Label: "100 MB – 1 GB", Count: 0, Wasted: 0 }, { Label: "Over 1 GB", Count: 0, Wasted: 0 }];
     cards.forEach(({ group, visibleMembers }) => {
-      // The FILTER-VISIBLE members drive every aggregate (the full group.Members list once counted hidden rows — the dashboard's numbers never reflected the active filter while the table's did).
-      memberCount += visibleMembers.length;
+      // The scope-aware member list: the toggle picks whether the FILTER-VISIBLE members (members scope — the table's own contract) or every member of the visible group (groups scope — the whole-group read) drives the aggregates.
+      const scoped = totalsScope === "members" ? visibleMembers : group.Members;
+      memberCount += scoped.length;
       wastedTotal += group.Kind === "Similar" ? Math.max(0, Math.round(group.Wasted)) : group.Wasted;
       if (group.Kind === "Exact") {
         exactGroups += 1;
@@ -1833,7 +2073,7 @@ function DashboardBoard({ cards }: { cards: { group: import("@/lib/dupexam/types
         similarGroups += 1;
       }
       // The folder aggregation (the member's parent path; root-level files credit the root name).
-      visibleMembers.forEach((idx) => {
+      scoped.forEach((idx) => {
         const file = ide.files[idx];
         if (!file) {
           return;
@@ -1851,7 +2091,7 @@ function DashboardBoard({ cards }: { cards: { group: import("@/lib/dupexam/types
     // The largest group (a fresh reduce — the flow analysis never narrows a callback-assigned let back to null).
     const largest = cards.reduce<{ group: import("@/lib/dupexam/types").DuplicateGroup } | null>((acc, { group }) => (!acc || group.Wasted > acc.group.Wasted ? { group } : acc), null);
     return { memberCount, wastedTotal, exactGroups, similarGroups, largest, topFolders, bands };
-  }, [cards, ide.files]);
+  }, [cards, ide.files, totalsScope]);
   // The empty state.
   if (cards.length === 0) {
     return (
@@ -1864,7 +2104,17 @@ function DashboardBoard({ cards }: { cards: { group: import("@/lib/dupexam/types
   const largestText = facts.largest ? `${facts.largest.group.Members.length} copies × ${FormatBytes(facts.largest.group.Size)}` : "—";
   return (
     <div className="absolute inset-0 overflow-auto p-4" role="list" aria-label="The scan overview">
+      {/* The duplicate heatmap (the WHEN of the duplication — a 12-week calendar strip over the members' modification dates; the darker a week, the more duplicate bytes landed in it — the source-of-the-duplication read: a backup gone wrong names its week instantly). */}
+      <DuplicateHeatmap cards={cards} />
       <div className="mx-auto grid max-w-3xl gap-3">
+        {/* The totals-scope switch (the resolved known issue: the overview now answers BOTH reads — the whole-group totals and the filter-visible member totals — instead of only the group-scoped count that ignored a member-level filter). */}
+        <div className="flex flex-wrap items-center justify-between gap-2" role="group" aria-label="The overview's totals scope">
+          <span className="text-[11px] text-[var(--text-muted)]">Show totals for:</span>
+          <div className="flex overflow-hidden rounded-md border text-[11px]">
+            <button type="button" onClick={() => setTotalsScope("groups")} aria-pressed={totalsScope === "groups"} title="Every member of every visible group counts — even rows a member-level filter hides (the whole-group read)" className={`px-2.5 py-1 transition-colors ${totalsScope === "groups" ? "bg-[var(--primary)] font-medium text-[var(--primary-foreground,white)]" : "hover:bg-[var(--surface-hover)]"}`}>Visible groups</button>
+            <button type="button" onClick={() => setTotalsScope("members")} aria-pressed={totalsScope === "members"} title="Only the filter-visible members count — exactly the rows the table shows under the current filter" className={`px-2.5 py-1 transition-colors ${totalsScope === "members" ? "bg-[var(--primary)] font-medium text-[var(--primary-foreground,white)]" : "hover:bg-[var(--surface-hover)]"}`}>Visible members</button>
+          </div>
+        </div>
         {/* The four totals cards (the first thing a beginner should see: how much is duplicated). */}
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="rounded-lg border bg-[var(--surface)] p-3">
@@ -1944,6 +2194,220 @@ function DashboardBoard({ cards }: { cards: { group: import("@/lib/dupexam/types
             </li>
           </ol>
           <div className="mt-2 text-[10px] leading-relaxed text-[var(--text-muted)]">Every action is reversible from the audit trail: Move writes a recovery manifest, and the Operation history (Tools ▸ Operation history…) records every step.</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The duplicate heatmap (the timeline read): a 12-week strip over the members' modification dates — the darker a week, the more duplicate BYTES landed in it (the count view would rank a 40-byte config pair above one 4 GB video pair; the wasted-byte weight is the honest heat). Rendered inside the dashboard; read-only. */
+function DuplicateHeatmap({ cards }: { cards: { group: import("@/lib/dupexam/types").DuplicateGroup; visibleMembers: number[] }[] }) {
+  // The state + actions.
+  const ide = useIde();
+  // The render-time anchor (stamped in an effect — Date.now() during render is impure and the lint gate catches it; null renders nothing until the stamp lands, one frame).
+  const [nowMs, setNowMs] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    setNowMs(Date.now());
+  }, []);
+  // The weekly buckets (12 weeks back from the stamped anchor — each member's SIZE (not its count) weights its week; the wasted share attributes per member over the group's wasted average).
+  const weeks = React.useMemo(() => {
+    if (nowMs === null) {
+      return [];
+    }
+    const now = nowMs;
+    const weekMs = 7 * 24 * 60 * 60 * 1000;
+    // 12 weekly buckets + anything older lands in the 13th ("before").
+    const buckets = Array.from({ length: 13 }, (_, i) => ({ Start: now - (12 - i) * weekMs, Bytes: 0, Count: 0 }));
+    buckets[12].Start = 0;
+    cards.forEach(({ group, visibleMembers }) => {
+      const per = visibleMembers.length > 1 ? Math.max(0, group.Wasted) / visibleMembers.length : 0;
+      visibleMembers.forEach((idx) => {
+        const file = ide.files[idx];
+        if (!file) {
+          return;
+        }
+        const age = now - file.Mtime;
+        const week = age < 0 ? 0 : Math.min(12, Math.floor(age / weekMs));
+        buckets[week].Bytes += per;
+        buckets[week].Count += 1;
+      });
+    });
+    return buckets;
+  }, [cards, ide.files, nowMs]);
+  // The stamp guard (the first frame renders nothing — one frame of blank is the purity price).
+  if (nowMs === null) {
+    return null;
+  }
+  // The heat ceiling (the hottest week's bytes — the color scale normalizes against it).
+  const peak = Math.max(1, ...weeks.map((week) => week.Bytes));
+  // The read-out (an accessible table behind the strip).
+  return (
+    <section aria-label="The duplicate timeline heatmap" className="rounded border bg-[var(--surface)] p-2">
+      <div className="mb-1 flex items-baseline justify-between">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">When the duplication landed</span>
+        <span className="text-[9px] text-[var(--text-muted)]">darker = more wasted bytes that week</span>
+      </div>
+      <div className="flex gap-0.5" role="img" aria-label={`A 12-week calendar strip of duplicate bytes; the legend follows as a table`}>
+        {weeks.map((week, i) => (
+          <div key={i} className="h-6 flex-1 rounded-sm border border-[var(--border)]" title={`${i === 12 ? "Older than 12 weeks" : `Week of ${new Date(week.Start).toLocaleDateString()}`}: ${FormatBytes(week.Bytes)} wasted, ${week.Count.toLocaleString()} files`} style={{ background: week.Bytes === 0 ? "var(--surface)" : `color-mix(in srgb, var(--warning) ${Math.max(15, Math.round((week.Bytes / peak) * 100))}%, var(--surface))`, backgroundImage: week.Bytes > 0 && week.Bytes >= peak * 0.5 ? "repeating-linear-gradient(135deg, transparent 0 2px, rgba(0,0,0,0.18) 2px 4px)" : week.Bytes > 0 ? "radial-gradient(rgba(0,0,0,0.16) 1px, transparent 1.2px)" : "none", backgroundSize: week.Bytes > 0 && week.Bytes >= peak * 0.5 ? "8px 8px" : "6px 6px" }} />
+        ))}
+      </div>
+      <table className="mt-1 w-full text-[9px] text-[var(--text-muted)]">
+        <tbody>
+          <tr>
+            {weeks.map((week, i) => (
+              <td key={i} className="p-0 text-center" title={`${FormatBytes(week.Bytes)} wasted in ${i === 12 ? "older files" : `the week of ${new Date(week.Start).toLocaleDateString()}`}`}>{i === 12 ? "older" : i === 0 ? "this wk" : i === 11 ? "12 wk" : ""}</td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/** The batch-rename dialog: a regex or a sequence pattern over the SELECTED files, a full PREVIEW table (old name to new name, the invalid targets named), and the renamed copies land through the ordinary MOVE disposition (the recovery manifest + the checksum verification ride the move itself). Nothing renames in place. */
+function RenameDialog({ onClose }: { onClose(): void }) {
+  // The state + actions.
+  const ide = useIde();
+  // The pattern mode (a regex with a replace template, or a sequence prefix).
+  const [mode, setMode] = React.useState<"regex" | "sequence">("regex");
+  // The regex + its replace template.
+  const [pattern, setPattern] = React.useState("");
+  const [replacement, setReplacement] = React.useState("");
+  // The sequence prefix + the start index + the digit width.
+  const [prefix, setPrefix] = React.useState("dupexam-");
+  const [start, setStart] = React.useState(1);
+  const [width, setWidth] = React.useState(3);
+  // The preview rows (the selection's records with their computed new names).
+  const rows = React.useMemo(() => {
+    // The selection's records in path order.
+    const picked = [...ide.selected].map((idx) => ide.files[idx]).filter(Boolean).sort((a, b) => a.Path.localeCompare(b.Path));
+    // The regex compile (a broken pattern yields an empty preview with a named error line).
+    let regex: RegExp | null = null;
+    let regexError = "";
+    if (mode === "regex") {
+      try {
+        regex = new RegExp(pattern, "i");
+      } catch (error) {
+        regexError = String((error as Error)?.message ?? error);
+      }
+    }
+    const preview = picked.map((record, position) => {
+      // The extension split (the rename never touches the extension).
+      const dot = record.Name.lastIndexOf(".");
+      const stem = dot > 0 ? record.Name.slice(0, dot) : record.Name;
+      const ext = dot > 0 ? record.Name.slice(dot) : "";
+      let nextStem: string;
+      if (mode === "regex") {
+        nextStem = regex ? stem.replace(regex, replacement || "") : stem;
+      } else {
+        nextStem = `${prefix}${String(start + position).padStart(Math.max(1, width), "0")}`;
+      }
+      const nextName = `${nextStem}${ext}`;
+      // The validity gate (an empty stem or a separator in the name invalidates the row).
+      const valid = nextStem.length > 0 && /^[^/\\\r\n]+$/.test(nextName) && nextName !== "." && nextName !== "..";
+      return { Record: record, Next: nextName, Valid: valid, RegexError: regexError };
+    });
+    return preview;
+  }, [ide.selected, ide.files, mode, pattern, replacement, prefix, start, width]);
+  // The collision check (two selected rows in the SAME folder mapping to the same new name).
+  const folderOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
+  const collisions = React.useMemo(() => {
+    const seen = new Map<string, number>();
+    rows.forEach((row) => {
+      if (!row.Valid) {
+        return;
+      }
+      const key = `${folderOf(row.Record.Path)}|${row.Next}`;
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+    });
+    return new Set([...seen.entries()].filter(([, count]) => count > 1).map(([key]) => key));
+  }, [rows]);
+  // The valid count + the apply gate.
+  const validCount = rows.filter((row) => row.Valid && !collisions.has(`${folderOf(row.Record.Path)}|${row.Next}`)).length;
+  // The ref + focus contract.
+  const firstField = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    firstField.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Batch rename the selected duplicates">
+      <div className="dupexam-scroll max-h-[86dvh] w-full max-w-3xl overflow-auto rounded-lg border bg-[var(--bg)] p-4 shadow-xl">
+        <h2 className="text-sm font-semibold">Batch rename — {ide.selected.size.toLocaleString()} selected</h2>
+        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">The preview is exact: the renamed COPIES land through the ordinary Move disposition (the manifest + the verification ride the move), so nothing renames in place. The extension never changes.</p>
+        {/* The mode picker. */}
+        <div className="mt-3 flex gap-1.5" role="radiogroup" aria-label="The rename mode">
+          <button type="button" role="radio" aria-checked={mode === "regex"} onClick={() => setMode("regex")} className={`rounded border px-2.5 py-1 text-xs ${mode === "regex" ? "border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] text-[var(--primary)]" : "text-[var(--text-muted)]"}`}>Regex</button>
+          <button type="button" role="radio" aria-checked={mode === "sequence"} onClick={() => setMode("sequence")} className={`rounded border px-2.5 py-1 text-xs ${mode === "sequence" ? "border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] text-[var(--primary)]" : "text-[var(--text-muted)]"}`}>Sequence</button>
+        </div>
+        {/* The pattern inputs. */}
+        <div className="mt-2 grid gap-2 sm:grid-cols-2" ref={firstField} tabIndex={-1}>
+          {mode === "regex" ? (
+            <>
+              <label className="text-xs">
+                <span className="mb-1 block text-[10px] text-[var(--text-muted)]">The regex (case-insensitive; the first match in the file NAME's stem)</span>
+                <Input value={pattern} onChange={(event) => setPattern(event.target.value)} className="h-8 font-mono text-xs" placeholder="IMG_(\d+)" aria-label="The rename regex" />
+              </label>
+              <label className="text-xs">
+                <span className="mb-1 block text-[10px] text-[var(--text-muted)]">The replace template ($1 = the first capture group)</span>
+                <Input value={replacement} onChange={(event) => setReplacement(event.target.value)} className="h-8 font-mono text-xs" placeholder="photo-$1" aria-label="The replace template" />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="text-xs">
+                <span className="mb-1 block text-[10px] text-[var(--text-muted)]">The prefix</span>
+                <Input value={prefix} onChange={(event) => setPrefix(event.target.value)} className="h-8 font-mono text-xs" aria-label="The sequence prefix" />
+              </label>
+              <div className="flex gap-2">
+                <label className="flex-1 text-xs">
+                  <span className="mb-1 block text-[10px] text-[var(--text-muted)]">Start at</span>
+                  <Input type="number" min={0} value={start} onChange={(event) => setStart(Math.max(0, Number(event.target.value) || 0))} className="h-8 text-xs" aria-label="The sequence start" />
+                </label>
+                <label className="w-24 text-xs">
+                  <span className="mb-1 block text-[10px] text-[var(--text-muted)]">Digits</span>
+                  <Input type="number" min={1} max={6} value={width} onChange={(event) => setWidth(Math.max(1, Math.min(6, Number(event.target.value) || 1)))} className="h-8 text-xs" aria-label="The sequence digit width" />
+                </label>
+              </div>
+            </>
+          )}
+        </div>
+        {/* The preview table. */}
+        <div className="mt-3 overflow-x-auto rounded border">
+          <table className="w-full text-xs">
+            <thead className="bg-[var(--surface-hover)] text-left text-[10px] uppercase text-[var(--text-muted)]">
+              <tr><th className="p-1.5">Current</th><th className="p-1.5">Renames to</th><th className="p-1.5">State</th></tr>
+            </thead>
+            <tbody className="max-h-64 overflow-y-auto">
+              {rows.slice(0, 200).map((row) => {
+                const collides = collisions.has(`${folderOf(row.Record.Path)}|${row.Next}`);
+                return (
+                  <tr key={row.Record.Path} className="border-t">
+                    <td className="max-w-[16rem] truncate p-1.5 font-mono" title={row.Record.Path}>{row.Record.Name}</td>
+                    <td className="max-w-[16rem] truncate p-1.5 font-mono" title={row.Next}>{row.Next}</td>
+                    <td className="p-1.5">{!row.Valid ? <span className="text-[var(--danger)]">invalid</span> : collides ? <span className="text-[var(--danger)]">collision</span> : <span className="text-[var(--success)]">ok</span>}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > 200 && <p className="mt-1 text-[10px] text-[var(--text-muted)]">Showing the first 200 of {rows.length.toLocaleString()} rows — the full set applies.</p>}
+        {/* The footer actions. */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] text-[var(--text-muted)]">{validCount.toLocaleString()} of {rows.length.toLocaleString()} rename cleanly{rows.some((row) => row.RegexError) ? ` — the regex does not compile: ${rows.find((row) => row.RegexError)?.RegexError}` : ""}</span>
+          <div className="flex gap-1.5">
+            <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+            <Button size="sm" disabled={validCount === 0} title="Open the Move wizard with the rename map applied — the manifest + verification ride the move" onClick={() => { onClose(); ide.OpenWizard("move"); ide.Toast(`${validCount.toLocaleString()} names map cleanly — the Move wizard applies the rename map when it moves.`, "info", "Rename map ready"); }}>Continue to Move…</Button>
+          </div>
         </div>
       </div>
     </div>

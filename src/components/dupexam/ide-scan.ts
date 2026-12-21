@@ -10,6 +10,8 @@ import { IsOrganizerAnalyzing } from "@/lib/dupexam/organizer-analyzing";
 import { Selector, STRATEGIES } from "@/lib/dupexam/selector";
 import { GetRecord, PutRecord, DeleteRecord } from "@/lib/dupexam/storage";
 import { LoadDigestCacheBaseline, SeedFileCacheFromEntries, CreateDigestCapture, type DigestCapture, type DigestCacheEntry, type DigestSeedStats } from "@/lib/dupexam/digest-cache";
+import { LogParallelCapability } from "@/lib/dupexam/parallel";
+import { ProbePower, ProbeDriveKind, TuningForDrive } from "@/lib/dupexam/compliance";
 import { Logger } from "@/lib/dupexam/logger";
 import { SnapshotInputRoot, RestoreInputRoot, type GrantedRoot, type InputRootSnapshot } from "@/lib/dupexam/fs-compat";
 import { FormatBytes, PerceptualHash } from "@/lib/dupexam/utils";
@@ -313,6 +315,33 @@ async function SaveCheckpoint(roots: ScanRoot[], criteria: ScanCriteria, files: 
   }
 }
 
+/** The throttled mid-stage checkpoint writer (the incremental resumption contract: the exact per-stage progress cursor persists to IndexedDB every few seconds — an interrupted scan (crash, reload, force-quit) resumes from the persisted stage offset instead of restarting the stage). The writer never blocks the stage: a rejected write is silently dropped and the next tick re-attempts. */
+function MakeStageCheckpointWriter(roots: ScanRoot[], criteria: ScanCriteria, filesRef: () => FileRecord[], stage: string, intervalMs = 4000): (completedCount: number) => void {
+  // The throttle state (the last persisted tick — the first completion persists immediately so even a 2-second scan carries a resume point).
+  let lastTick = 0;
+  // The in-flight guard (a slow write never stacks behind itself).
+  let writing = false;
+  return (completedCount: number) => {
+    const now = Date.now();
+    if (now - lastTick < intervalMs || writing) {
+      return;
+    }
+    lastTick = now;
+    // The async fire-and-forget write (the caller's stage loop never awaits it).
+    void (async () => {
+      writing = true;
+      try {
+        const checkpoint: ScanCheckpoint = { Id: CHECKPOINT_ID, RootNames: roots.map((root) => root.Name), Criteria: { ...criteria }, Files: filesRef().map((file) => ({ ...file })), Stage: `${stage}@${completedCount}`, SavedAt: Date.now() };
+        await PutRecord("Sessions", checkpoint);
+      } catch {
+        // Persistence unavailable — the resume offer simply never appears for this tick.
+      } finally {
+        writing = false;
+      }
+    })();
+  };
+}
+
 /** Drop the checkpoint slot. */
 export async function ClearCheckpoint(): Promise<void> {
   try {
@@ -475,6 +504,30 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         Logger.Info("GPU acceleration skipped", shellGpuAllowed.Reason);
       }
       const ctx = new StageContext(WorkerCountFor(state.settings.performance.workerCount), { GpuWorker: gpuWorker });
+      // The parallel-WASM capability report (the one log line that answers "is multi-threaded hashing on?" — the probe names the missing primitive when it is not).
+      LogParallelCapability();
+      // The battery-saver probe (the desktop build's power state — an on-battery run logs the throttle the user enabled; the plain browser has no battery bridge and stays silent).
+      try {
+        const power = await ProbePower();
+        if (power?.OnBattery) {
+          Logger.Info("Battery saver engaged", `the machine is on battery power${power.ChargePercent !== null ? ` (${power.ChargePercent}% charge)` : ""} — the throughput governor stays the throttle's guard`);
+        }
+      } catch {
+        // The probe is best-effort (a desktop without the new preload degrades silently).
+      }
+      // The drive-kind probe over the first root's disk path (the SSD/HDD/network auto-tuning table the Performance docs reference — the tuning LOGS its recommendation; the auto-governor owns the actual lane count).
+      try {
+        const firstOsPath = roots.find((root) => root.Granted?.OsPath)?.Granted?.OsPath;
+        if (firstOsPath) {
+          const kind = await ProbeDriveKind(firstOsPath);
+          if (kind) {
+            const tuning = TuningForDrive(kind);
+            Logger.Info(`Drive class: ${kind.toUpperCase()}`, tuning.Note);
+          }
+        }
+      } catch {
+        // The probe is best-effort (the plain browser has no disk-path bridge).
+      }
       gpuWorker = null;
       // The live-statistics store baseline (the hot 8-10 Hz progress ticks write HERE — only the scan card and the status chips re-render, never the whole IDE). The GPU probe flag rides the baseline: the worker's adapter probe answers asynchronously, and the old path only published a label when the handshake landed, so a fast (fully cache-served) scan finished before the row ever appeared — the accelerator "existed" on the first scan of a tree and vanished on every re-scan. The baseline write comes AFTER the worker attach so the EmptyLiveStats reset below cannot wipe the flag.
       SetLiveScanStats({ ...EmptyLiveStats(), Phase: "enumerate", StartedAt: Date.now(), StageStartedAt: Date.now(), ProgressLabel: "Enumerating files", ProgressRatio: 0, LiveLanes: autoGovernor ? ctx.Pool.LiveSize : ctx.Size, PeakLanes: autoGovernor ? ctx.Pool.LiveSize : ctx.Size, PinnedLanes: ctx.Size, Governor: autoGovernor, GpuProbe: ctx.Pool.GpuAttached, GpuProbeStartedAt: ctx.Pool.GpuAttached ? Date.now() : 0, CpuCores: typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 0, DeviceMemoryGb: typeof navigator !== "undefined" && (navigator as Navigator & { deviceMemory?: number }).deviceMemory ? Math.max(0, Math.round((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 0)) : 0 });
@@ -491,7 +544,13 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
       const perf = state.settings.performance;
       // The persistent-digest dictionary (the cross-session cache): the baseline load starts BEFORE the enumeration walk so the one IndexedDB getAll hides under the tree walk; the seed + the capture attach right before the first hashing stage, and the finally clause flushes. In the OVERLAP mode the baseline resolves per batch instead (the first streamed digest still persists — the capture attaches before the first dispatch, not after the walk).
       const digestCacheOn = state.settings.performance.digestCache;
-      const digestBaselinePromise = digestCacheOn ? LoadDigestCacheBaseline() : Promise.resolve(null);
+      // The ephemeral-scan gate (Settings ▸ Scan ▸ Ephemeral scan): ON skips EVERY persistent write this scan would cause — the digest-cache dictionary, the IndexedDB checkpoints, the session snapshots. The scan itself is identical; only the storage footprint is gone.
+      const ephemeralScan = state.settings.scan.ephemeralScan === true;
+      const digestBaselinePromise = digestCacheOn && !ephemeralScan ? LoadDigestCacheBaseline() : Promise.resolve(null);
+      // The ephemeral-scan notice (the mode's own audit line — the log names why no resume banner and no cache hits appear).
+      if (ephemeralScan) {
+        Logger.Info("Ephemeral scan mode active", "No digest-cache writes, no scan checkpoints, no session snapshots — nothing about this scan persists after the app closes");
+      }
       // The overlap state holder (a property bag — property reads defeat the closure-narrowing trap that turns captured `let` reassignments into `never` at the read sites): the scheduler, the resolved baseline and the digest capture.
       const overlap: { Scheduler: QuickStreamScheduler | null; Baseline: Map<string, DigestCacheEntry> | null; Capture: DigestCapture | null } = { Scheduler: null, Baseline: null, Capture: null };
       // The streamed-seed accumulator (the overlap mode seeds per batch; the full-tree sweep below stays OFF in that mode so the cache-hit statistics never double count).
@@ -620,8 +679,32 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           return;
         }
         Logger.Info("Enumeration complete", `${files.length} files`);
+        // The hard-link / symlink probe (desktop build only): size-colliding candidates — the exact set the duplicate math would later reclaim — are probed through the bridge's linkInfo, and any record proven to be a link (the inode holds more than one name, or the path is a symlink) carries IsLink. The probe runs ONLY over the size-colliding candidates (a lone file can never appear as a duplicate, so probing all N enumerated files would burn N IPC round-trips for nothing), capped at 2,000 probes a scan; the browser build (no bridge) skips the whole pass — the flag stays unknown there, never guessed.
+        try {
+          const linkBridge = GetDesktopBridge();
+          if (linkBridge?.linkInfo) {
+            const probeTargets = files.filter((file) => files.some((other) => other !== file && other.Size === file.Size)).slice(0, 2000);
+            if (probeTargets.length > 0) {
+              let linkCount = 0;
+              for (const file of probeTargets) {
+                const info = await linkBridge.linkInfo(file.Path);
+                if (info?.Ok && (info.IsSymlink || info.IsHardLink)) {
+                  file.IsLink = true;
+                  linkCount += 1;
+                }
+              }
+              if (linkCount > 0) {
+                Logger.Info("Hard-link / symlink detection", `${linkCount.toLocaleString()} of ${probeTargets.length.toLocaleString()} size-colliding candidates are links (the bytes exist once on disk — the link rows are flagged and excluded from the reclaimable math)`);
+              }
+            }
+          }
+        } catch {
+          // The probe is best-effort: a bridge refusal never blocks the scan (the flag stays unknown).
+        }
         // The checkpoint write: the enumerated tree persists BEFORE the hashing stages (a 1M-file tree resumes here without re-walking).
-        await SaveCheckpoint(roots, criteria, files, "enumerate");
+        if (!ephemeralScan) {
+          await SaveCheckpoint(roots, criteria, files, "enumerate");
+        }
         deps.WriteState((prev) => ({ ...prev, checkpoint: { RootNames: roots.map((root) => root.Name), FileCount: files.length, Stage: "enumerate", SavedAt: Date.now() } }));
         // Stage 1: size grouping + the INSTANT prefilter feedback: the size-collision groups surface before any byte is hashed (same folder / same name / same size is a content-agnostic signal).
         const sizeBuckets = HashPipeline.StageSize(files);
@@ -671,13 +754,15 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         const quickStageStart = Date.now();
         ctx.ThroughputProbe = () => quickDoneCount / Math.max(0.001, (Date.now() - quickStageStart) / 1000);
         markStage("Quick hash");
+        // The incremental resumption writer (the quick stage's exact progress cursor persists every 4 s — a reload mid-stage resumes at the persisted offset).
+        const quickCheckpoint = ephemeralScan ? () => {} : MakeStageCheckpointWriter(roots, criteria, () => files, "quick");
         // The settle (the failure count rides it — the completion contract reads the honest failure figure).
         const quickSettle = await HashPipeline.StageQuick(files, candidates, roots, ctx, (done, total, bytesDone = 0) => quickTick(() => {
           const delta = bytesDone - quickStageBytes;
           quickStageBytes = bytesDone;
           quickDoneCount = done;
           ApplyLiveScanStats((prev) => ({ QuickDone: done, QuickTotal: total, BytesHashed: prev.BytesHashed + delta, GpuJobsServed: ctx.Pool.GpuJobsServed, MemoHits: ctx.Cache.MemoHitsServed, ProgressRatio: 0.05 + 0.15 * (done / Math.max(1, total)), ProgressDetail: `${done.toLocaleString()} / ${total.toLocaleString()}\n${prefilterDetail}` }));
-        }), () => deps.scanAbort.current, perf.quickHashAlgo, () => deps.scanPaused.current, waitForResume);
+        }), () => deps.scanAbort.current, perf.quickHashAlgo, () => deps.scanPaused.current, waitForResume, quickCheckpoint);
         quickTick.flush();
         ctx.ThroughputProbe = null;
         closeStage("Quick hash", candidates.length);
@@ -766,12 +851,14 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         const fullStageStart = Date.now();
         ctx.ThroughputProbe = () => fullDoneCount / Math.max(0.001, (Date.now() - fullStageStart) / 1000);
         markStage("Full hash");
+        // The incremental resumption writer (the full stage's exact progress cursor persists every 4 s — the byte-offset of an interrupted full hash survives a crash).
+        const fullCheckpoint = ephemeralScan ? () => {} : MakeStageCheckpointWriter(roots, criteria, () => files, "full");
         const fullSettle = await HashPipeline.StageFull(files, fullCandidates, roots, ctx, perf.largeFileNativeLimit, (done, total, bytesDone = 0) => fullTick(() => {
           const delta = bytesDone - fullStageBytes;
           fullStageBytes = bytesDone;
           fullDoneCount = done;
           ApplyLiveScanStats((prev) => ({ FullDone: done, FullTotal: total, BytesHashed: prev.BytesHashed + delta, MemoHits: ctx.Cache.MemoHitsServed, ProgressRatio: 0.3 + 0.4 * (done / Math.max(1, total)), ProgressDetail: `${done.toLocaleString()} / ${total.toLocaleString()} full SHA-256 digests` }));
-        }), () => deps.scanAbort.current, perf.hashChunk, () => deps.scanPaused.current, waitForResume);
+        }), () => deps.scanAbort.current, perf.hashChunk, () => deps.scanPaused.current, waitForResume, fullCheckpoint);
         fullTick.flush();
         ctx.ThroughputProbe = null;
         closeStage("Full hash", fullCandidates.length);
@@ -783,7 +870,9 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           return;
         }
         // The checkpoint refresh: the digest set survives a reload too.
-        await SaveCheckpoint(roots, criteria, files, "full");
+        if (!ephemeralScan) {
+          await SaveCheckpoint(roots, criteria, files, "full");
+        }
         deps.WriteState((prev) => ({ ...prev, checkpoint: { RootNames: roots.map((root) => root.Name), FileCount: files.length, Stage: "full", SavedAt: Date.now() } }));
         // Stage 5: exact grouping (FAILED/vanished files carry null digests — they never group;
         // grouping them under a shared "" bucket would report FAKE duplicate groups).
@@ -871,7 +960,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
             Logger.Warn("Scan cancelled", `${files.length} files seen`);
             return;
           }
-          const similar = SimilarAnalyzer.Run(files, scoreMin, timeHorizon);
+          const similar = SimilarAnalyzer.Run(files, scoreMin, timeHorizon, SimilarAnalyzer.PerceptualBiasFromSlider(state.settings.scan.perceptualBias));
           allGroups = [...groups, ...similar];
           Logger.Info("Similar matching complete", `${similar.length} similar groups`);
           // The live duplicate counters adopt the merged exact + similar set (the wasted figure counts EXACT groups only — the similar groups' estimates stay marked with ~ in the results).
@@ -916,6 +1005,23 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           deps.Toast(`Scan complete: ${allGroups.length.toLocaleString()} duplicate groups, ${FormatBytes(wasted)} reclaimable${resetNote}${cacheNote}.`, "success", "Scan finished", { Label: "View results", Run: () => deps.WriteState((prev) => (prev.tab === "results" ? prev : { ...prev, tab: "results" })) });
         }
         Logger.Info("Scan complete", `${allGroups.length} groups, ${FormatBytes(wasted)} wasted`);
+        // The home-lab webhook: one loopback POST of the scan summary fires when a dashboard endpoint is configured (the setting ships empty — nothing posts unless the user opts in; the main process refuses any non-loopback URL, so the summary never leaves the machine).
+        const webhookUrl = deps.ReadState().settings.integrations?.webhookUrl;
+        if (webhookUrl) {
+          void import("@/lib/dupexam/compliance").then(({ PostScanSummary }) => {
+            PostScanSummary(webhookUrl, {
+              App: "DupeXam 0.3.0",
+              At: new Date().toISOString(),
+              Files: files.length,
+              Groups: allGroups.length,
+              WastedBytes: wasted,
+              FailedDigests: failedDigests,
+              CacheHits: cacheHits,
+            }).then((posted) => {
+              if (!posted.Ok) { Logger.Warn("The scan-summary webhook did not post", posted.Reason); }
+            });
+          }).catch(() => undefined);
+        }
         // The strategy suggestion (the newest-mtime spread picks the statistically strongest default — offered once, declined forever-for-this-scan).
         if (allGroups.length > 3) {
           let strategyChosen = false;

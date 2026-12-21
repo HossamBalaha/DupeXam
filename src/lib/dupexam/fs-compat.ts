@@ -453,6 +453,14 @@ export interface DesktopShellConfig {
   GpuDisabled: boolean;
   /** The picked ANGLE backend ("", "gl", "d3d11", "vulkan", "swiftshader" — empty uses the driver's own choice). */
   AngleBackend: string;
+  /** True when the Downloads-folder watchdog is enabled. */
+  WatchdogEnabled?: boolean;
+  /** True when the watchdog suppresses its notification and window raise (the detection only logs). */
+  WatchdogSilent?: boolean;
+  /** The watchdog's watched folders (absolute paths). */
+  WatchdogFolders?: string[];
+  /** True when the battery-saver probe is on. */
+  BatterySaver?: boolean;
   /** The config file's resolved source path (empty when no config exists yet — the defaults apply). */
   Source: string;
 }
@@ -489,8 +497,24 @@ interface DesktopBridge {
   fileSize(path: string): Promise<{ Ok: boolean; Size?: number }>;
   /** One file's timestamps (BirthMs is 0 when the platform keeps no birth time — the organizer falls back to the modification time and says so). */
   fileTimes(path: string): Promise<{ Ok: boolean; BirthMs?: number; MtimeMs?: number }>;
+  /** Probe one absolute path's link status ({Ok, IsSymlink, IsHardLink, LinkCount, Target}) — the scan's hard-link/symlink detection (a bridge-absent browser gets {Ok:false} and treats the file as ordinary). */
+  linkInfo(path: string): Promise<{ Ok: boolean; IsSymlink?: boolean; IsHardLink?: boolean; LinkCount?: number; Target?: string }>;
   /** The taskbar-progress report (the live scan ratio, -1 to clear — the window's taskbar button carries the bar). */
   setProgress(ratio: number): Promise<{ Ok: boolean }>;
+  /** Privacy scrubbing: zero the EXIF/ID3 header region in place at an absolute path (JPEG APP segments, ID3v2 blocks — the payloads stay byte-identical). */
+  stripMetadata?(path: string): Promise<{ Ok: boolean; BytesStripped?: number }>;
+  /** The shred disposition: overwrite the bytes with crypto-random passes, then unlink (the content is not recoverable from the freed blocks). */
+  secureErase?(path: string): Promise<{ Ok: boolean; Reason?: string }>;
+  /** The volume classification for the SSD/HDD/network auto-tuning (Kind: "ssd" | "hdd" | "network" | "unknown"). */
+  driveInfo?(path: string): Promise<{ Ok: boolean; Kind?: "ssd" | "hdd" | "network" | "unknown"; Rotational?: boolean | null; Label?: string }>;
+  /** The battery-saver probe ({OnBattery, ChargePercent} — the scan throttle reads it on the desktop build). */
+  powerState?(): Promise<{ Ok: boolean; OnBattery?: boolean; ChargePercent?: number | null }>;
+  /** The multi-GB byte verification through windowed reads in the main process (the RAM stays bounded at two 8 MiB buffers). */
+  mmapVerify?(pathA: string, pathB: string): Promise<{ Ok: boolean; Identical?: boolean }>;
+  /** POST one scan-summary JSON to a LOOPBACK-ONLY webhook (a remote endpoint is refused in the main process). */
+  postWebhook?(url: string, body: unknown): Promise<{ Ok: boolean; Status?: number; Reason?: string }>;
+  /** Append one fsynced line to the crash-resilient incremental recovery manifest (every completed move is on disk before the next starts). */
+  appendManifestLine?(dirPath: string, fileName: string, line: string): Promise<{ Ok: boolean }>;
 }
 
 /** Derive an input root's ABSOLUTE disk path inside the desktop shell — the first staged file's resolved OS path minus its own relative prefix. The plain browser returns null (its input files carry no OS path; the app's browser flows never need one). */

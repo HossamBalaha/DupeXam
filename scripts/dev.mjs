@@ -42,7 +42,7 @@ async function findPort() {
       return candidate;
     }
   }
-  return DEFAULT_PORT;
+  throw new Error(`[DupeXam] no free port found between ${DEFAULT_PORT} and ${DEFAULT_PORT + 100}.`);
 }
 
 // The resolved port (pinned when a flag or PORT names one, else the probe walk).

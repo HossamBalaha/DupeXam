@@ -99,9 +99,9 @@ export function RerunWithCriteria(prev: IdeState, criteria: ScanCriteria): { Fil
     }
   });
   const groups = HashPipeline.StageGroup(cloned, hashBuckets);
-  // The optional similar pass over the regrouped tree.
+  // The optional similar pass over the regrouped tree (the perceptual-bias blend from the CURRENT settings — the re-run honors the slider exactly like a fresh scan).
   if (criteria.Similar) {
-    const similar = SimilarAnalyzer.Run(cloned, Number.isFinite(criteria.ScoreMin) ? criteria.ScoreMin : 70, Number.isFinite(criteria.TimeHorizon) ? criteria.TimeHorizon : 180);
+    const similar = SimilarAnalyzer.Run(cloned, Number.isFinite(criteria.ScoreMin) ? criteria.ScoreMin : 70, Number.isFinite(criteria.TimeHorizon) ? criteria.TimeHorizon : 180, SimilarAnalyzer.PerceptualBiasFromSlider(prev.settings.scan.perceptualBias));
     return { Files: cloned, Groups: [...groups, ...similar] };
   }
   return { Files: cloned, Groups: groups };

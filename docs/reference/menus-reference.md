@@ -18,6 +18,7 @@ flowchart LR
   MB --> W[Window<br/>layout resets · zoom]
   MB --> H[Help<br/>tour · wizard · docs · repo]
   style MB fill:#059669,color:#fff
+```
 
 
 The menubar carries eight menus — File, Edit, Selection, View, Tools, Organize, Window, Help — between the brand block (logo and the version chip) on the left and the quick-actions strip on the right. Every item carries a lucide icon, and every label flows through the central string table (`src/lib/dupexam/strings.ts`). Items ending in an ellipsis open a further surface; the Help menu's external items open in a new browser tab with `noopener`.
@@ -93,20 +94,20 @@ The Edit menu's Select-all label is static — "Select all but the keepers" — 
 
 ## Organize
 
-The eighth menu — the Smart Organizer. One entry point opens the organizer workspace tab with its own technique picker (the per-technique submenus opened the same surface anyway, and they refused to open without a granted root); the analysis (a read-only enumeration + the fingerprint pass for the content techniques) runs first and nothing moves until you press Organize on a previewed plan.
+The sixth menu — the Smart Organizer. One entry point opens the organizer workspace tab with its own technique picker (the per-technique submenus opened the same surface anyway, and they refused to open without a granted root); the analysis (a read-only enumeration + the fingerprint pass for the content techniques) runs first and nothing moves until you press Organize on a previewed plan.
 
 | Item | Opens or does | Reads bytes? |
 | --- | --- | --- |
-| The Smart Organizer… | Opens the organizer workspace tab — fourteen deterministic techniques in one picker (By Type, By Date, By Content, By Pattern), each auto-explaining how it works, what it detects and what the output is; the analysis opens the cluster preview so you see what lands together before anything moves. No granted root needed to open. | on analyze |
+| The Smart Organizer… | Opens the organizer workspace tab — eighteen deterministic techniques in one picker (By Type, By Date, By Content, By Pattern), each auto-explaining how it works, what it detects and what the output is; the analysis opens the cluster preview so you see what lands together before anything moves. No granted root needed to open. | on analyze |
 | Cluster Preview… | The fourth tab — the last analysis's clusters listed like the Results tab (enabled after an analysis runs): per-file click opens the preview drawer (metadata + the head bytes as an image/text/hex view) and the per-row compare icon renders the same-cluster pair diff. | — |
 | Rule Builder… | Opens the visual rule builder: ordered rules of extensions, substrings, regexes, size bands and true formats → folders; the saved sets run through the organizer. | No |
 | Undo Last Organization | Replays the newest unrestored organizer manifest — every file returns to its exact original path, idempotently (already-restored files report and skip); a fully restored one never replays. | — |
 
-The fourteen techniques (each a row in the organizer's own picker, grouped by family):
+The eighteen techniques (each a row in the organizer's own picker, grouped by family):
 
 | Family | Technique | One-liner |
 | --- | --- | --- |
-| By Type | By Extension / By Magic Bytes | The claimed type; or the TRUE format from a 37-signature, evidence-ranked dictionary (ZIP children refine by extension — a `.docx` lands under Word documents; the `.iso` signature at 0x8001 is probed on demand). |
+| By Type | By Extension / By Magic Bytes | The claimed type; or the TRUE format from a 58-signature (plus 19 ZIP child labels), evidence-ranked dictionary (ZIP children refine by extension — a `.docx` lands under Word documents; the `.iso` signature at 0x8001 is probed on demand). |
 | By Date | Creation / Modification / EXIF-Media | The `YYYY/MM/DD` hierarchies; the media date parses EXIF, ID3, MP4 `mvhd` and PDF `/CreationDate` — the MP4 `moov` and PDF `/Info` blocks (both file-tail structures) get 64 KB tail probes. |
 | By Content | Jaccard · Metadata · Entropy · SimHash · Color histograms · MinHash-LSH · Markov | The seven fingerprint clusters — the formulas render as inline $LaTeX$ in the technique panel ($J(A,B)$, $H = -\sum_i p_i \log_2 p_i$, the Hamming popcount, the Bhattacharyya root, the LSH band curve, the Hellinger form). |
 | By Pattern | Regex / Rule Builder | Your regex's first capture group; your saved rule sets. |
@@ -174,7 +175,7 @@ Chips, left to right: the **scan phase** (with per-stage detail on hover), **fil
 | App | Open settings · Show keyboard shortcuts · About DupeXam · Toggle light / dark mode. |
 | Help | Run the app wizard · Show the guided tour · Rehearse safely with the test corpus · Open the documentation · View the GitHub repository. |
 | Selection | Select all but the keepers (the active strategy) · Invert selection · Clear selection · Select copy-ish names · Undo the last selection change · Reset the results filter. The first four dim with the 🔒 glyph while a scan runs. |
-| Data | Clear the clipboard history · Export the operation history as CSV. |
+| Data | Clear the clipboard history · Export the operation history as CSV · Save the operation history as a standalone HTML report · Export the SQLite snapshot · Export the signed audit export · Save a session snapshot · Load a session snapshot. |
 | Scan presets | Run saved scan “…” — one dynamic entry per saved scan preset. Dimmed with the 🔒 glyph while a scan runs (a preset rewrites the criteria and starts a scan). |
 | Strategies | Strategy: … — one entry per registry strategy (21). Dimmed with the 🔒 glyph while a scan runs. |
 | Organize | Open the Smart Organizer tab · Open the cluster preview · Open the visual rule builder · Undo the last organization |

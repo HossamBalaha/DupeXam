@@ -211,6 +211,8 @@ export interface IdeActions {
   SelectAll(): void;
   SelectByPattern(pattern: string): void;
   SelectCopyish(): void;
+  /** The ONE unified per-group bulk select (the single selection-state contract every surface — the table's context menu, the group cards, the biggest-wins board, the gallery — dispatches): every FILTER-VISIBLE member of the group except hand-marked keepers, in ONE state write, with the range anchor left untouched (a bulk select is not a click). */
+  SelectGroupMembers(groupIdx: number): void;
   ToggleMember(idx: number): void;
   ExtendSelection(toIdx: number, anchor: number | null): void;
   SetRangeAnchor(idx: number | null): void;
@@ -257,6 +259,16 @@ export interface IdeActions {
   RestoreRecoveryNative(rootPaths: Map<string, string>, destinationPath: string): Promise<void>;
   RefreshOperations(): Promise<void>;
   ExportOperationsCsv(): void;
+  /** The standalone interactive HTML report export (self-contained — opens in any browser, no app, no network). */
+  ExportHtmlReport(): void;
+  /** The SQLite export (the .sql companion + the .sqlite container). */
+  ExportSqliteBundle(): void;
+  /** The cryptographically signed audit export (the operations history + digest + ECDSA signature). */
+  ExportSignedAudit(): void;
+  /** The session snapshot export (.dupexam-session — the findings, filters and marks, reviewable elsewhere). */
+  ExportSessionSnapshot(): void;
+  /** The session-snapshot loader (restores a review copy onto a fresh boot). */
+  ImportSessionSnapshot(): void;
   ApplyThemeNow(): void;
   OpenAppWizard(): void;
   CloseAppWizard(): void;
@@ -305,6 +317,8 @@ export interface DispositionOptions {
   OnProgress?: (done: number, total: number, lastPath: string) => void;
   /** The cancel probe — a cancel flips it and the loop stops at the next file. */
   ShouldCancel?: () => boolean;
+  /** The SECURE erase (the shred disposition — crypto-random overwrite passes before the unlink; the desktop build's bridge, an honest refusal elsewhere). */
+  Secure?: boolean;
 }
 
 /** The context value = state + actions. */

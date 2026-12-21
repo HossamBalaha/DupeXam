@@ -21,7 +21,7 @@ interface TourStep {
 const TOUR_STEPS: TourStep[] = [
   {
     title: "The menu bar",
-    body: `File grants roots and runs scans, Selection holds the ${STRATEGIES.length} keeper strategies, View switches tabs, panels and the ${THEMES.length} themes, Organize opens the Smart Organizer (fourteen deterministic clustering techniques over a granted folder, with the manifest-first undo), Window resets the layout, Help reaches the app wizard, this tour, the docs and the repository. Every trigger carries a tooltip.`,
+    body: `File grants roots and runs scans, Selection holds the ${STRATEGIES.length} keeper strategies, View switches tabs, panels and the ${THEMES.length} themes, Organize opens the Smart Organizer (eighteen deterministic clustering techniques over a granted folder, with the manifest-first undo), Window resets the layout, Help reaches the app wizard, this tour, the docs and the repository. Every trigger carries a tooltip.`,
     target: "[data-tutorial='menubar']",
     placement: "below",
   },

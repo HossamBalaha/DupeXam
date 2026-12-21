@@ -201,7 +201,7 @@ export class QuickStreamScheduler {
       } else {
         await this.Pump();
       }
-      await Promise.all([...this.hashing]);
+      await Promise.all([...this.hashing].map((pending) => pending.then(() => undefined, () => undefined)));
       // Quiet only when nothing is queued, nothing is in flight, and no turn is running.
       if (this.queued.length === 0 && this.hashing.size === 0 && this.turn === null) {
         return;
@@ -1148,7 +1148,7 @@ export const HashPipeline = {
   },
 
   /** Stage 2: quick-hash every candidate (largest first — progress on the heavy items sooner), with the cross-root digest memo and the optional pause hook. Returns the settle (Ok false only on a catastrophic abort) and the FAILED digest count — the runner's completion contract reads it so a scan whose digests died never reports a calm "no duplicates found". */
-  async StageQuick(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, algo: QuickAlgo = "sha256", isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<{ Ok: boolean; Failed: number }> {
+  async StageQuick(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, algo: QuickAlgo = "sha256", isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve(), onItemDone?: (completedCount: number) => void): Promise<{ Ok: boolean; Failed: number }> {
     try {
       // The largest-first ordering (the heavy hashes surface progress sooner; the memo dedupes same-content candidates).
       const ordered = [...candidates].sort((a, b) => files[b].Size - files[a].Size || a - b);
@@ -1186,7 +1186,7 @@ export const HashPipeline = {
       };
       // The lane pool (pause-aware between lanes; clamped to the worker count — no queue pile-up on small pools).
       // The dynamic width (the auto governor ramps the live lane count mid-stage — the runner reads the CURRENT figure each launch; the floor of 1 keeps a degenerate live figure from zeroing the width and deadlocking the stage).
-      await RunBounded(ordered, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait);
+      await RunBounded(ordered, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait, onItemDone);
       // The failure report (NEVER after an abort — the cancel's hard pool kill settles the in-flight lanes as failures by design; reporting them as scan issues floods the operations log with paths the user cancelled on purpose).
       if (!shouldAbort()) {
         HashPipeline.ReportHashFailures("quick", failedPaths);
@@ -1199,7 +1199,7 @@ export const HashPipeline = {
   },
 
   /** Stage 3: the fast intermediate — the full-file xxHash64 over every quick-colliding candidate; only xxHash64-identical sets reach the confirming SHA-256 (huge trees skip most of the expensive pass). Returns the settle + the failed digest count (the same contract StageQuick carries). */
-  async StageFast(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<{ Ok: boolean; Failed: number }> {
+  async StageFast(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve(), onItemDone?: (completedCount: number) => void): Promise<{ Ok: boolean; Failed: number }> {
     try {
       let done = 0;
       const failedPaths: string[] = [];
@@ -1233,7 +1233,7 @@ export const HashPipeline = {
         progress(done, candidates.length, bytesDone);
       };
       // The lane pool (clamped to the worker count; the same width floor of 1 the quick stage carries).
-      await RunBounded(candidates, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait);
+      await RunBounded(candidates, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait, onItemDone);
       // The failure report (never after an abort — the same cancel contract the quick stage carries).
       if (!shouldAbort()) {
         HashPipeline.ReportHashFailures("fast", failedPaths);
@@ -1246,7 +1246,7 @@ export const HashPipeline = {
   },
 
   /** Stage 4: full-hash the quick-colliding candidates. The unique-size-class skip: a candidate whose size class holds exactly one quick-hash bucket with a differing digest never full-hashes — it cannot have a duplicate. Returns the settle + the failed digest count (the same contract the earlier stages carry). */
-  async StageFull(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, nativeLimit: number, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, fullChunk = 8 * 1024 * 1024, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<{ Ok: boolean; Failed: number }> {
+  async StageFull(files: FileRecord[], candidates: number[], roots: ScanRoot[], ctx: StageContext, nativeLimit: number, progress: (done: number, total: number, bytesDone?: number) => void, shouldAbort: () => boolean, fullChunk = 8 * 1024 * 1024, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve(), onItemDone?: (completedCount: number) => void): Promise<{ Ok: boolean; Failed: number }> {
     try {
       let done = 0;
       const failedPaths: string[] = [];
@@ -1280,7 +1280,7 @@ export const HashPipeline = {
         progress(done, candidates.length, bytesDone);
       };
       // The lane pool (clamped to the worker count — full reads are heavier; pause-aware between lanes; the same width floor of 1).
-      await RunBounded(candidates, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait);
+      await RunBounded(candidates, () => Math.max(1, Math.min(MAX_WORKER_LANES, ctx.AutoGovernor ? ctx.LiveLanes : ctx.Size)), run, shouldAbort, isPaused, onWait, onItemDone);
       // The failure report (never after an abort — the cancel's hard pool kill settles the in-flight digests as failures by design; a multi-GB lane the user cancelled mid-hash is not a scan issue).
       if (!shouldAbort()) {
         HashPipeline.ReportHashFailures("full", failedPaths);
@@ -1460,10 +1460,12 @@ export const HashPipeline = {
 };
 
 /** The bounded-concurrency runner (lane pool; pause-parks between lanes exactly like the enumerator — the early-wake hook resolves instantly on resume/cancel). */
-async function RunBounded<T>(items: T[], limit: number | (() => number), run: (item: T) => Promise<void>, shouldAbort: () => boolean, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve()): Promise<void> {
+async function RunBounded<T>(items: T[], limit: number | (() => number), run: (item: T) => Promise<void>, shouldAbort: () => boolean, isPaused: () => boolean = () => false, onWait: () => Promise<void> = () => Promise.resolve(), onItemDone?: (completedCount: number) => void): Promise<void> {
   // The walker index and the live lane count.
   let next = 0;
   let active = 0;
+  // The completed count (the resumption cursor — every finished item reports the running total so the checkpoint hook persists the exact byte-offset/stage progress).
+  let completed = 0;
   // The current width (a FIXED count, or the live figure the auto governor ramps mid-stage).
   const limitNow = () => (typeof limit === "function" ? limit() : limit);
   // The completion promise.
@@ -1521,6 +1523,15 @@ async function RunBounded<T>(items: T[], limit: number | (() => number), run: (i
  .catch(() => undefined)
  .finally(() => {
             active -= 1;
+            completed += 1;
+            // The resumption-cursor report (the checkpoint hook persists the exact progress — throttled by the caller, never per item).
+            if (onItemDone) {
+              try {
+                onItemDone(completed);
+              } catch {
+                // A checkpoint-persistence failure never kills the stage (the resume offer simply reflects the last persisted cursor).
+              }
+            }
             maybeResolve();
             if (!shouldAbort()) {
               void launch();
@@ -1561,8 +1572,20 @@ export function IsImageRecord(record: FileRecord): boolean {
 
 /** The similar-file analyzer (fuzzy pairs scored 0-100, transitively clustered into multi-member variant groups). */
 export const SimilarAnalyzer = {
-  /** The score weights: content-derived signals (size, extension, the perceptual hash when present) carry the majority of the blend — name identity never dominates. */
+  /** The score weights: content-derived signals (size, extension, the perceptual hash when present) carry the majority of the blend — name identity never dominates. The perceptual weight is USER-ADJUSTABLE (the settings slider); the analyzer normalizes whatever split the user picks, so the blend always lands on the 0-100 scale. */
   Weights: { Name: 0.35, Size: 0.3, Time: 0.1, Ext: 0.15, Image: 0.1 },
+
+  /** The user-facing perceptual-weight slider mapping: 0 = "Name & size lead" (metadata-driven matching), 50 = the historical default blend, 100 = "Pixels lead" (perceptual signals dominate). The blend never collapses to a single signal: the metadata half keeps a 10% floor so a text-file corpus stays matchable. */
+  PerceptualBiasFromSlider(sliderValue: number): { Name: number; Size: number; Time: number; Ext: number; Image: number } {
+    // The clamp (the settings importer can hand anything through; the engine never sees a value outside 0-100).
+    const clamped = Math.max(0, Math.min(100, Number.isFinite(sliderValue) ? sliderValue : 50));
+    // The perceptual share (0.10 → 0.70 as the slider climbs; the metadata share falls symmetrically).
+    const imageShare = 0.10 + (clamped / 100) * 0.60;
+    // The metadata share renormalized across its four signals (their internal ratios stay fixed — the slider shifts the two SIDES, never the metadata mix).
+    const metaShare = 1 - imageShare;
+    const metaTotal = this.Weights.Name + this.Weights.Size + this.Weights.Time + this.Weights.Ext;
+    return { Name: this.Weights.Name / metaTotal * metaShare, Size: this.Weights.Size / metaTotal * metaShare, Time: this.Weights.Time / metaTotal * metaShare, Ext: this.Weights.Ext / metaTotal * metaShare, Image: imageShare };
+  },
 
   /** Score a pair of files (0-100) — the image component stays 1 (equal) when neither file is an image so non-image pairs keep the historical scale. */
   ScorePair(a: FileRecord, b: FileRecord, timeHorizonDays = 180, imageSim: number | null = null): number {
@@ -1570,7 +1593,7 @@ export const SimilarAnalyzer = {
   },
 
   /** Decompose a pair's score (the tooltip contract and the blend in one place). */
-  ExplainPair(a: FileRecord, b: FileRecord, timeHorizonDays = 180, imageSim: number | null = null): ScoreBreakdown {
+  ExplainPair(a: FileRecord, b: FileRecord, timeHorizonDays = 180, imageSim: number | null = null, weights?: { Name: number; Size: number; Time: number; Ext: number; Image: number }): ScoreBreakdown {
     // The name similarity (Jaccard or capped Levenshtein, whichever wins). The capped Levenshtein is a PERF bound, not a distance estimate: a capped result (distance > 12) must NOT masquerade as a known distance — the old arithmetic handed two completely different 40-char names a 67% name score. The capped case contributes ZERO Levenshtein similarity and Jaccard keeps the name signal alone.
     const levDistance = Levenshtein(a.Name, b.Name, 12);
     const levSim = levDistance <= 12 ? 1 - levDistance / Math.max(a.Name.length, b.Name.length, 1) : 0;
@@ -1582,9 +1605,9 @@ export const SimilarAnalyzer = {
     const timeSim = Math.max(0, 1 - Math.abs(a.Mtime - b.Mtime) / horizonMs);
     // The extension bonus.
     const extBonus = a.Ext === b.Ext ? 1 : 0;
-    // The weights.
-    const w = SimilarAnalyzer.Weights;
-    // The non-image rescale: without a perceptual component the four remaining signals renormalize to the full 0-100 scale (no flat floor for text files).
+    // The weights (the user's perceptual-bias slider blend when provided; the fixed historical default otherwise).
+    const w = weights ?? SimilarAnalyzer.Weights;
+    // The non-image rescale: without a perceptual component the remaining signals renormalize to the full 0-100 scale (no flat floor for text files).
     const others = w.Name + w.Size + w.Time + w.Ext;
     const scale = imageSim === null ? 1 / others : 1;
     const nameWeighted = w.Name * nameSim * scale;
@@ -1603,8 +1626,10 @@ export const SimilarAnalyzer = {
     };
   },
 
-  /** Find similar pairs among ungrouped files — the pairs then CLUSTER TRANSITIVELY (3+ edited variants arrive as one group, not N separate 2-member pairs). The bucket cap guards the O(n²) pair scan — a bucket over 60 members SPLITS by normalized-name prefix instead of skipping, and the hard pair budget stops a pathological folder from freezing the tab. */
-  Run(files: FileRecord[], scoreMin: number, timeHorizonDays = 180): DuplicateGroup[] {
+  /** Find similar pairs among ungrouped files — the pairs then CLUSTER TRANSITIVELY (3+ edited variants arrive as one group, not N separate 2-member pairs). The bucket cap guards the O(n²) pair scan — a bucket over 60 members SPLITS by normalized-name prefix instead of skipping, and the hard pair budget stops a pathological folder from freezing the tab. The weights option carries the user's perceptual-bias blend from the settings slider. */
+  Run(files: FileRecord[], scoreMin: number, timeHorizonDays = 180, weights?: { Name: number; Size: number; Time: number; Ext: number; Image: number }): DuplicateGroup[] {
+    // The effective blend (the slider-derived weights when the caller passes them; the fixed historical default otherwise).
+    const blend = weights ?? SimilarAnalyzer.Weights;
     // The ungrouped records.
     const ungrouped = files.map((file, idx) => ({ file, idx })).filter(({ file }) => file.GroupIdx === -1);
     // The bucket key: extension + size class.
@@ -1635,7 +1660,7 @@ export const SimilarAnalyzer = {
             return;
           }
           pairBudget -= 1;
-          const score = SimilarAnalyzer.ScorePair(list[i].file, list[j].file, timeHorizonDays, PerceptualSimilarity(list[i].file.Phash, list[j].file.Phash));
+          const score = SimilarAnalyzer.ExplainPair(list[i].file, list[j].file, timeHorizonDays, PerceptualSimilarity(list[i].file.Phash, list[j].file.Phash), blend).Total;
           if (score >= scoreMin) {
             pairs.push({ A: list[i].idx, B: list[j].idx, Score: score });
           }
@@ -1722,7 +1747,16 @@ export const SimilarAnalyzer = {
     clusters.forEach((members, root) => {
       // The cluster's best pairwise score from the pair index (the perceptual component included, matching the pair-scan blend).
       const best = bestByRoot.get(root) ?? 0;
-      const size = Math.min(...members.map((idx) => files[idx].Size));
+      // The smallest-member walk (a LOOP, never the spread — a union-find cluster above the engine's ~65k argument ceiling used to throw RangeError and kill the whole similar pass; the loop is O(n) regardless of the cluster's size).
+      let size = Number.MAX_SAFE_INTEGER;
+      for (const idx of members) {
+        if (files[idx].Size < size) {
+          size = files[idx].Size;
+        }
+      }
+      if (size === Number.MAX_SAFE_INTEGER) {
+        return;
+      }
       groups.push({ GroupIdx: groupIdx, Kind: "Similar", Hash: null, Size: size, Members: members, Score: best, Wasted: (members.length - 1) * size });
       members.forEach((idx) => {
         files[idx].GroupIdx = groupIdx;

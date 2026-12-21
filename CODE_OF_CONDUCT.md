@@ -1,4 +1,4 @@
-# Code of Conduct
+# Contributor Covenant Code of Conduct
 
 ## Our pledge
 
@@ -22,7 +22,7 @@ This code of conduct applies within all community spaces (the repository, its is
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainer via the repository's contact information. All complaints will be reviewed and investigated promptly and fairly. All community leaders are obligated to respect the privacy and security of the reporter of any incident.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainer at [h3ossam@gmail.com](mailto:h3ossam@gmail.com) or via a private message through any official channel. All complaints will be reviewed and investigated promptly and fairly — the maintainer aims to acknowledge every report within 72 hours and to resolve it within 14 days where possible. All community leaders are obligated to respect the privacy and the security of the reporter of any incident. Reports are kept confidential to the maintainer and, where needed, to GitHub Support.
 
 ## Attribution
 

@@ -1,5 +1,6 @@
 /** The settings schema: defaults, load/save, migrations and the apply step. */
 import { SETTINGS_KEY } from "./config";
+import { SetInterfaceLocale } from "./strings";
 import { Logger } from "./logger";
 import { ThemeFamilyOf } from "./themes";
 import type { QuickHashAlgoId } from "./hash-algos";
@@ -46,6 +47,8 @@ export interface Settings {
     confirmLogClear: boolean;
     /** Switch to the Results tab when a scan finishes. */
     jumpToResults: boolean;
+    /** The interface locale (the phased UI-chrome i18n: "en" | "es" | "fr" | "de" — the menubar, the sidebar and the dialog titles render through the locale pack; every key the pack omits falls back to English). */
+    interfaceLocale: "en" | "es" | "fr" | "de";
   };
   /** The behavior switches. */
   behavior: {
@@ -79,6 +82,8 @@ export interface Settings {
     scoreMin: number;
     /** The time-similarity horizon in days (the similar-matching window). */
     timeHorizonDays: number;
+    /** The perceptual-bias slider for the similar-matching blend (0-100): 0 leans on name/size metadata, 50 is the historical default, 100 lets the perceptual dHash signal dominate. See SimilarAnalyzer.PerceptualBiasFromSlider for the exact mapping. */
+    perceptualBias: number;
     verifyBytes: boolean;
     defaultExclude: string;
     /** The default include pattern (empty = everything). */
@@ -87,6 +92,8 @@ export interface Settings {
     zipDeflate: boolean;
     /** The dry-run default for the disposition wizards: render the exact destination paths without moving anything. */
     dryRunDefault: boolean;
+    /** The ephemeral scan mode: ON skips every persistent write a scan causes — no digest-cache sink, no IndexedDB checkpoint, no session snapshot — so nothing about the scanned tree remains in storage after the app closes. The disposition recovery manifests stay (data safety outranks the preference; the wizards say so while it is on). */
+    ephemeralScan: boolean;
   };
   /** The notification switches. */
   notifications: {
@@ -125,6 +132,11 @@ export interface Settings {
     maxEntries: number;
     autoscroll: boolean;
   };
+  /** The home-lab integration group (ships DISABLED and empty — nothing posts anywhere unless the user configures it). */
+  integrations: {
+    /** The loopback dashboard endpoint for scan summaries (empty = never posts). */
+    webhookUrl: string;
+  };
 }
 
 /** The toast duration in milliseconds for each setting value. */
@@ -156,13 +168,14 @@ export function DefaultSettings(): Settings {
       focusIndicators: true,
       readingComfort: false,
     },
-    ui: { menuTooltips: false, hintTooltips: true, toastDuration: "normal", clipboardCapacity: 10, confirmLogClear: true, jumpToResults: true },
+    ui: { menuTooltips: false, hintTooltips: true, toastDuration: "normal", clipboardCapacity: 10, confirmLogClear: true, jumpToResults: true, interfaceLocale: "en" },
     behavior: { defaultStrategy: "KeepNewest", doubleClickAction: "Expand", askBeforeLeaving: false },
     performance: { workerCount: "auto", batchSize: 2000, largeFileNativeLimit: 32 * 1024 * 1024, hashChunk: 8 * 1024 * 1024, quickHashAlgo: "sha256", fastIntermediate: false, digestCache: true, gpuHashing: "auto", overlapEnumeration: true },
-    scan: { minSize: "0 B", skipHidden: true, skipZero: false, similar: false, scoreMin: 70, timeHorizonDays: 180, verifyBytes: true, defaultExclude: "{node_modules,.git,.dupexam-trash}", defaultIncludes: "", zipDeflate: false, dryRunDefault: false },
+    scan: { minSize: "0 B", skipHidden: true, skipZero: false, similar: false, scoreMin: 70, timeHorizonDays: 180, perceptualBias: 50, verifyBytes: true, defaultExclude: "{node_modules,.git,.dupexam-trash}", defaultIncludes: "", zipDeflate: false, dryRunDefault: false, ephemeralScan: false },
     notifications: { toasts: true, sound: false, soundTheme: "classic", voice: false, voiceKind: "browser", voiceSpeed: "normal" },
     organization: { jaccardFloor: 0.6, simhashBits: 5, histogramDistance: 0.3, markovDistance: 0.3, byteSampleKb: 8, textSampleChars: 4096, destinationFolder: "_Organized", conflictPolicy: "suffix", dryRunDefault: false },
     logs: { level: "debug", maxEntries: 5000, autoscroll: true },
+    integrations: { webhookUrl: "" },
   };
 }
 
@@ -208,6 +221,11 @@ function MergeSettings(defaults: Settings, stored: Partial<Settings>): Settings 
         if (typeof def === "number" && typeof val === "number" && Number.isFinite(val)) {
           // The numeric clamp into the writer bands (a number outside a band is pinned into it — the ceiling AND the floor, so an imported textScale of 0 or 999 both land inside 90-130).
           nestedOut[nestedKey] = Math.max(NUMERIC_SETTING_FLOORS[nestedKey] ?? 0, Math.min(val, NUMERIC_SETTING_CEILINGS[nestedKey] ?? Number.MAX_SAFE_INTEGER));
+          // The clipboard ring snaps onto the offered set (5/10/25) after the clamp — an imported 100 showed as "10" in the segmented control while the ring kept 100.
+          if (nestedKey === "clipboardCapacity" && typeof nestedOut[nestedKey] === "number") {
+            const raw = nestedOut[nestedKey] as number;
+            nestedOut[nestedKey] = (raw === 5 || raw === 10 || raw === 25 ? raw : [5, 10, 25].reduce((best, option) => (Math.abs(option - raw) < Math.abs(best - raw) ? option : best), 10)) as 5 | 10 | 25;
+          }
         } else if (typeof def === typeof val) {
           nestedOut[nestedKey] = val;
         }
@@ -222,10 +240,10 @@ function MergeSettings(defaults: Settings, stored: Partial<Settings>): Settings 
 }
 
 /** The numeric settings' writer bands (the same bounds the settings dialog's NumberFields clamp on commit — the import path now enforces them too). The dead keys are gone (toastDurationMs is a string union, workerCount a string; no laneRampSeconds field exists) and every ceiling matches the dialog's own field band exactly. */
-const NUMERIC_SETTING_CEILINGS: Record<string, number> = { textScale: 130, clipboardCapacity: 100, maxEntries: 20000, batchSize: 10000, largeFileNativeLimit: 1024 * 1024 * 1024, hashChunk: 64 * 1024 * 1024, scoreMin: 100, timeHorizonDays: 3650, jaccardFloor: 0.95, simhashBits: 24, histogramDistance: 0.9, markovDistance: 0.9, byteSampleKb: 64, textSampleChars: 16384 };
+const NUMERIC_SETTING_CEILINGS: Record<string, number> = { textScale: 130, clipboardCapacity: 100, maxEntries: 20000, batchSize: 10000, largeFileNativeLimit: 1024 * 1024 * 1024, hashChunk: 64 * 1024 * 1024, scoreMin: 100, timeHorizonDays: 3650, perceptualBias: 100, jaccardFloor: 0.95, simhashBits: 24, histogramDistance: 0.9, markovDistance: 0.9, byteSampleKb: 64, textSampleChars: 16384 };
 
 /** The numeric settings' writer-band FLOORS — the import clamp's other half. The old clamp floored every number at 0, so an imported `textScale: 0` rendered the whole app at 0 px (calc(16px * 0)) — the exact bug class the clamp's own comment claimed to have fixed, arriving from below instead of above. */
-const NUMERIC_SETTING_FLOORS: Record<string, number> = { textScale: 90, clipboardCapacity: 5, maxEntries: 500, batchSize: 100, scoreMin: 0, timeHorizonDays: 1, jaccardFloor: 0.1, simhashBits: 0, histogramDistance: 0.05, markovDistance: 0.05, byteSampleKb: 2, textSampleChars: 256 };
+const NUMERIC_SETTING_FLOORS: Record<string, number> = { textScale: 90, clipboardCapacity: 5, maxEntries: 500, batchSize: 100, scoreMin: 0, timeHorizonDays: 1, perceptualBias: 0, jaccardFloor: 0.1, simhashBits: 0, histogramDistance: 0.05, markovDistance: 0.05, byteSampleKb: 2, textSampleChars: 256 };
 
 /** Persist settings to localStorage. */
 export function SaveSettings(settings: Settings): boolean {
@@ -303,9 +321,9 @@ export function ApplySettings(settings: Settings): void {
   html.dataset.font = settings.fontId;
   html.dataset.density = settings.density;
   html.style.setProperty("--text-scale", String(settings.textScale / 100));
-  // The a11y attribute flags.
+  // The a11y attribute flags (reduced motion honors the OS preference too — the manual switch stays as an override, the media query keeps the animation-less default for visitors who never opened settings).
   html.dataset.contrast = settings.a11y.highContrast ? "high" : "normal";
-  html.dataset.motion = settings.a11y.reduceMotion ? "reduced" : "normal";
+  html.dataset.motion = settings.a11y.reduceMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduced" : "normal";
   html.dataset.cvd = settings.a11y.colorBlindMode;
   html.dataset.dyslexia = settings.a11y.dyslexiaFont ? "on" : "off";
   html.dataset.targets = settings.a11y.largeTargets ? "large" : "normal";
@@ -315,6 +333,8 @@ export function ApplySettings(settings: Settings): void {
   html.dataset.mutedColors = settings.a11y.muteColors ? "on" : "off";
   html.dataset.focus = settings.a11y.focusIndicators ? "visible" : "normal";
   html.dataset.tooltips = settings.ui.menuTooltips ? "on" : "off";
+  // The interface locale (the locale pack the string accessor reads — set BEFORE any chrome renders; the boot script sets it even earlier for the first paint).
+  SetInterfaceLocale(settings.ui.interfaceLocale ?? "en");
   html.dataset.hints = settings.ui.hintTooltips ? "on" : "off";
   document.body?.classList.toggle("reading-comfort", settings.a11y.readingComfort);
   // The logger capacity follows the setting.

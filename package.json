@@ -1,8 +1,8 @@
 {
   "name": "dupexam",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "DupeXam \u2014 the local-first duplicate file workbench: multi-stage checksum verification, matching scores, selection strategies, recovery files, and audit logging \u2014 restyled as an IDE.",
+  "description": "DupeXam — the local-first duplicate file workbench: multi-stage checksum verification, matching scores, selection strategies, recovery files, and audit logging — restyled as an IDE.",
   "author": "Hossam Magdy Balaha <h3ossam@gmail.com> (https://hossambalaha.github.io/)",
   "license": "MIT",
   "homepage": "https://hossambalaha.github.io/DupeXam/",
@@ -20,6 +20,10 @@
     "web-application"
   ],
   "packageManager": "bun@1.3.14",
+  "funding": {
+    "type": "buymeacoffee",
+    "url": "https://www.buymeacoffee.com/hossammbalaha"
+  },
   "engines": {
     "node": ">=20.9"
   },

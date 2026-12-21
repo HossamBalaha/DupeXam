@@ -1,6 +1,6 @@
 // Offline service worker: network-first navigations, cache-first static assets (successful responses only).
 // The precache list: the build's real shell paths only — the hashed build chunks join the SAME cache at RUNTIME (every successful /_next/static/ response is stored on first sight, so a visitor who browsed the workbench once gets a working offline shell; the precache alone could never name the hashed names).
-const CACHE_NAME = "dupexam-v0.2.0";
+const CACHE_NAME = "dupexam-v0.3.0";
 const PRECACHE_URLS = ["./", "./ide/", "./download/", "./logo.svg", "./favicon.ico", "./favicon-32x32.png", "./favicon-16x16.png", "./apple-touch-icon.png", "./android-chrome-192x192.png", "./android-chrome-512x512.png", "./og-image.png", "./site.webmanifest", "./support/qr-code.png"];
 
 // Install: pre-cache the application shell (failed adds are skipped per-asset, not fatal).

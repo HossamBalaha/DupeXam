@@ -122,6 +122,14 @@ export function CommandPalette() {
       { id: "selection.undo", label: "Undo the last selection change", group: "Selection", run: () => ide.UndoSelection() },
       { id: "filter.reset", label: "Reset the results filter", group: "Selection", run: () => ide.ResetFilter() },
       { id: "view.focus", label: "Toggle focus mode (hide sidebar, panel, footer)", group: "View", run: () => ToggleFocusMode() },
+      // The results-read mode (the screen-reader announcements over the focused rows).
+      { id: "view.srmode", label: "Toggle screen-reader mode (announce the focused rows)", group: "View", run: () => { const event = new CustomEvent("dupexam:toggle-sr-mode"); window.dispatchEvent(event); } },
+      // The standalone exports (HTML report, SQLite, signed audit, session snapshots).
+      { id: "data.report.html", label: "Export the standalone HTML report", group: "Data", run: () => ide.ExportHtmlReport() },
+      { id: "data.export.sqlite", label: "Export the scan metadata as SQLite (SQL + container)", group: "Data", run: () => ide.ExportSqliteBundle() },
+      { id: "data.audit.signed", label: "Export the signed audit (the operations history + signature)", group: "Data", run: () => ide.ExportSignedAudit() },
+      { id: "data.session.save", label: "Save the session snapshot (.dupexam-session)", group: "Data", run: () => ide.ExportSessionSnapshot() },
+      { id: "data.session.load", label: "Load a session snapshot", group: "Data", run: () => ide.ImportSessionSnapshot() },
       { id: "data.clipboard.clear", label: "Clear the clipboard history", group: "Data", run: () => ide.ClearClipboard() },
       { id: "data.operations.export", label: "Export the operation history as CSV", group: "Data", run: () => ide.ExportOperationsCsv() },
       // The scan presets (every saved preset is a palette command — "Run saved scan …"). A preset rewrites the criteria + runs the scan — the mid-scan lock the criteria fields carry applies here too.

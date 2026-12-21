@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-'''Build the DupeXam test corpus: 1,000 files (images, PDFs, text, CSV, JSON, Markdown, HTML, JS, binaries) scattered through a deliberately messy folder tree, with exactly 200 duplicate files (byte-identical copies of 120 of the originals — some originals have 1 extra copy, some have 2 or 3) sized from a few bytes to a few megabytes. A ground-truth manifest (CSV + JSON) lists every duplicate group so a scan can be verified against reality.'''
+'''Build the DupeXam test corpus: 1,000 files (images, PDFs, text, CSV, JSON, Markdown, HTML, JS, binaries) scattered through a deliberately messy folder tree, with exactly 200 duplicate files (byte-identical copies of 130 of the originals — some originals have 1 extra copy, some have 2 or 3) sized from a few bytes to a few megabytes. A ground-truth manifest (CSV + JSON) lists every duplicate group so a scan can be verified against reality.'''
 import csv
 import io
 import json
@@ -220,8 +220,28 @@ def BuildCorpus():
       rel = os.path.join(folder, f"{stem}_x{len(originals)}{ext}") if folder else f"{stem}_x{len(originals)}{ext}"
     originals.append({"Rel": rel, "Data": data, "Seed": seed})
   # The duplicates: exactly 200 byte-identical copies spread over the tree.
-  # 120 originals gain copies: ~52 gain 1, ~48 gain 2, ~20 gain 3+ → 52 + 96 + 60 = 208… recompute to land exactly 200.
+  # 130 originals gain copies — the first pass adds one copy each (130), the second adds another to 60 of them (60), the third to 10 (10): exactly 200 duplicate files.
   dupTargets = random.sample(originals, 130)
+  # The near-duplicate set (the fuzzy-matching corpus): resized-image variants, one-word-changed text files and a bumped JSON field — a perceptual/technique run must SURFACE these as "similar", never as byte-identical duplicates (they differ from every original).
+  nearTargets = random.sample([o for o in originals if o not in dupTargets], 12)
+  for idx, target in enumerate(nearTargets):
+    variantPath = os.path.join(DUPEXAM_OUT, "NearDuplicates", f"near-{idx:02d}-{os.path.basename(target.Path)}")
+    os.makedirs(os.path.dirname(variantPath), exist_ok=True)
+    if target.Path.endswith(".png") and target.Size <= 256 * 1024:
+      with open(target.Path, "rb") as fh: raw = fh.read()
+      import zlib as _zlib, struct as _struct
+      (w, h) = _struct.unpack(">II", raw[16:24])
+      scaled = bytearray()
+      for y in range(0, h, 2):
+        row = bytearray()
+        for x in range(0, w, 2):
+          off = y * ((w * 3 + 3) & ~3) + x * 3
+          row += raw[24 + off:24 + off + 3]
+        scaled += bytes(row)
+      with open(variantPath, "wb") as fh: fh.write(raw[:24] + _struct.pack(">II", w // 2, h // 2) + bytes(scaled))
+    elif target.Size < 64 * 1024:
+      with open(target.Path, "rb") as fh: body = fh.read()
+      with open(variantPath, "wb") as fh: fh.write(body.replace(b"the ", b"THE ", 1))
   copiesPlan = []
   for idx, original in enumerate(dupTargets):
     copiesPlan.append(original)

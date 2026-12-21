@@ -12,8 +12,10 @@ export function HintProvider({ children }: { children: React.ReactNode }) {
 
 /** One hint-wrapped control: the tooltip card shows the hint text on hover and focus. The Interface setting (hint tooltips off) gates EVERY Hint surface from HERE — the results ribbon, the criteria "?" cards and the menubar cluster all read this one wrapper, so turning the setting off leaves no stray hover cards live (the old Hint ignored the data attribute; only the menubar's own HintGate honored it). */
 export function Hint({ hint, side = "bottom", children }: { hint: string; side?: "top" | "right" | "bottom" | "left"; children: React.ReactElement }) {
-  // The dataset gate (fresh on every render — ApplySettings maintains data-hints and the ide context re-renders its consumers when the setting flips).
-  const hintsOn = !(typeof document !== "undefined" && document.documentElement.dataset.hints === "off");
+  // The mount gate — the first client render must match the server (tooltip-wrapped) so hydration never mismatches when the hints setting is off; the real gate applies one paint later through the effect.
+  const [hintsMounted, setHintsMounted] = React.useState(false);
+  React.useEffect(() => { setHintsMounted(true); }, []);
+  const hintsOn = !hintsMounted ? true : document.documentElement.dataset.hints !== "off";
   // The bare control when the tooltips are off.
   if (!hintsOn) {
     return children;

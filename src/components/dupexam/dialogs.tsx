@@ -763,9 +763,9 @@ export function TreemapDialogBody({ groups }: { groups?: import("@/lib/dupexam/t
       {/* The tree map canvas. */}
       <div className="relative h-[46dvh] w-full overflow-hidden rounded border bg-[var(--bg)]">
         {nodes.map((node) => (
-          <div key={node.Label} className="group absolute overflow-hidden border border-[var(--border)] transition-opacity hover:opacity-90" style={{ left: `${node.Rect.X}%`, top: `${node.Rect.Y}%`, width: `${node.Rect.W}%`, height: `${node.Rect.H}%`, background: `color-mix(in srgb, hsl(${hueOf(node.Label)} 45% 45%) ${Math.max(18, Math.min(72, Math.round((node.Value / Math.max(total, 1)) * 220)))}%, var(--surface))` }} title={`${node.Label} — ${FormatBytes(node.Value)} (${Math.round((node.Value / Math.max(total, 1)) * 100)}%)`}>
+          <button type="button" key={node.Label} className="group absolute overflow-hidden border border-[var(--border)] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--primary)]" style={{ left: `${node.Rect.X}%`, top: `${node.Rect.Y}%`, width: `${node.Rect.W}%`, height: `${node.Rect.H}%`, background: `color-mix(in srgb, hsl(${hueOf(node.Label)} 45% 45%) ${Math.max(18, Math.min(72, Math.round((node.Value / Math.max(total, 1)) * 220)))}%, var(--surface))` }} title={`${node.Label} — ${FormatBytes(node.Value)} (${Math.round((node.Value / Math.max(total, 1)) * 100)}%) — click to filter the results to this folder`} aria-label={`Filter the results to ${node.Label} — ${FormatBytes(node.Value)} wasted, ${Math.round((node.Value / Math.max(total, 1)) * 100)} percent of the reclaimable bytes`} onClick={() => { ide.UpdateFilter({ ...ide.filter, Query: node.Label.endsWith(")") && !node.Label.includes("/") ? ide.filter.Query : `${node.Label}/` }); ide.SetTab("results"); ide.Toast(`The results now filter to ${node.Label} — clear the query box to see every folder again.`, "info", "Folder filter"); }}>
             <span className="pointer-events-none absolute inset-x-1 bottom-1 block truncate text-[10px] font-medium leading-tight" style={{ textShadow: "0 1px 2px rgba(0,0,0,0.25)" }}>{node.Label.split("/").pop()}</span>
-          </div>
+          </button>
  ))}
       </div>
       {/* The top-10 table. */}
@@ -928,12 +928,16 @@ export function AuxDialogs() {
 export function WizardDialog() {
   // The state + actions.
   const ide = useIde();
+  // The running-scan lock (the wizard's execute buttons check it BEFORE arming the progress strip — the resolved known issue: a click during a running scan used to setProgress first, the executor's refusal then left the armed strip glowing on a locked dialog until it closed; the strip now arms ONLY for a real execution phase).
+  const wizardScanLocked = IsScanning(ide.scan);
   // The structure mode (move only).
   const [structureMode, setStructureMode] = React.useState<"preserve" | "flatten">("preserve");
   // The conflict policy (move only) — all three executor policies, one labeled control.
   const [conflictPolicy, setConflictPolicy] = React.useState<"suffix" | "skip" | "overwrite">("suffix");
   // The typed DELETE confirmation (delete only).
   const [confirmText, setConfirmText] = React.useState("");
+  // The shred toggle (the secure-erase disposition: crypto-random overwrite passes before the unlink — the desktop build's bridge; an honest refusal in the plain browser).
+  const [secureErase, setSecureErase] = React.useState(false);
   // The chosen trash root (trash only) — picked BEFORE confirming, shown as the preview path.
   const [trashRoot, setTrashRoot] = React.useState<FileSystemDirectoryHandle | null>(null);
   // The dry-run mode (the safety default can ride the settings; the wizard toggle wins per open).
@@ -988,7 +992,7 @@ export function WizardDialog() {
       }
       // The degradation: the same copy-export the ide-state ExecuteMove runs for a null provider.
       const outcome = await Executor.ExecuteCopyExport({ Records: records, Roots: ide.roots, Kind: "MoveToFolder", Label: "move export", Deflate: ide.settings.scan.zipDeflate, SidecarSha256: true });
-      ide.Toast(`No File System Access API in this browser — exported ${outcome.Succeeded.toLocaleString()} file copies + the ${outcome.OpId}.recovery manifest to your downloads. The source folder was NOT modified.`, outcome.Failed ? "warning" : "info", "Move exported (not executed)");
+      ide.Toast(`No File System Access API in this browser — exported ${outcome.Succeeded.toLocaleString()} file copies + the ${outcome.OpId}.recovery manifest to your downloads. The source folder was NOT modified.`, outcome.Failed ? "warning" : "info", "Move exported (not executed)", outcome.RetrySidecar ? { Label: "Retry sidecar download", Run: () => { outcome.RetrySidecar?.(); ide.Toast("The checksum sidecar download was re-requested — the SHA-256 is also in the operation record.", "info", "Sidecar retried"); } } : undefined);
       await ide.RefreshOperations();
       ide.CloseWizard();
       return;
@@ -1164,6 +1168,11 @@ export function WizardDialog() {
             </div>
             <Input value={confirmText} onChange={(event) => setConfirmText(event.target.value)} placeholder="Type DELETE" className="h-9 w-48 font-mono" aria-label="Type DELETE to confirm" disabled={progress !== null} />
             <p className="text-[10px] text-[var(--text-muted)]">Case-insensitive — “delete” or “DELETE” both confirm.</p>
+            {/* The shred toggle (the secure-erase disposition): the bytes are overwritten with crypto-random passes BEFORE the unlink on the desktop build — the forensic-recovery guard; the plain browser refuses the shred honestly (its file API cannot overwrite bytes in place). */}
+            <label className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+              <input type="checkbox" checked={secureErase} onChange={(event) => setSecureErase(event.target.checked)} className="size-3.5 accent-[var(--danger)]" disabled={progress !== null} />
+              Secure erase (shred): overwrite the bytes with random data before deleting — needs the desktop build
+            </label>
           </div>
  )}
         <DialogFooter>
@@ -1172,7 +1181,7 @@ export function WizardDialog() {
           </Button>
           {ide.wizard === "move" && (
             nativeDestination ? (
-              <Button onClick={() => { if (progress !== null) { return; } setProgress({ Done: 0, Total: records.length, Last: "" }); void ide.ExecuteMove(nativeDestination, structureMode, conflictPolicy, { DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The move failed: ${String((error as Error)?.message ?? error)}`, "danger", "Move failed"); }); }} disabled={!records.length || progress !== null} title={`Moves the ${records.length.toLocaleString()} files into ${nativeDestination.NativePath} — a checksum-protected recovery manifest lands beside them, and the restore remembers the folder paths`}>
+              <Button onClick={() => { if (progress !== null) { return; } if (wizardScanLocked) { ide.Toast("Locked while a scan runs — cancel or wait for the scan to settle first.", "warning", "Scan in progress"); return; } setProgress({ Done: 0, Total: records.length, Last: "" }); void ide.ExecuteMove(nativeDestination, structureMode, conflictPolicy, { DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The move failed: ${String((error as Error)?.message ?? error)}`, "danger", "Move failed"); }); }} disabled={!records.length || progress !== null || wizardScanLocked} title={`Moves the ${records.length.toLocaleString()} files into ${nativeDestination.NativePath} — a checksum-protected recovery manifest lands beside them, and the restore remembers the folder paths`}>
                 <span className="min-w-0 max-w-56 truncate">Move {records.length.toLocaleString()} files to {nativeDestination.NativeName}</span>
               </Button>
             ) : (
@@ -1182,12 +1191,12 @@ export function WizardDialog() {
             )
  )}
           {ide.wizard === "trash" && (
-            <Button onClick={() => { if (progress !== null) { return; } if (!HasFsApi()) { ide.Toast("No File System Access API in this browser — the trash runs as the bundled export (copies + the recovery manifest to your downloads; the export reports no per-file progress and cannot be cancelled mid-archive).", "info", "Export path"); } setProgress({ Done: 0, Total: records.length, Last: "" }); void ide.ExecuteTrash(HasFsApi() ? trashRoot : null, { DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The trash failed: ${String((error as Error)?.message ?? error)}`, "danger", "Trash failed"); }); }} disabled={!records.length || (HasFsApi() && !trashRoot) || progress !== null} title={HasFsApi() ? "Moves the selection into the .dupexam-trash folder under the picked root (the OS trash on the desktop build)" : "Exports copies + the recovery manifest — the source folder stays untouched (the archive download cannot report per-file progress)"}>
+            <Button onClick={() => { if (progress !== null) { return; } if (wizardScanLocked) { ide.Toast("Locked while a scan runs — cancel or wait for the scan to settle first.", "warning", "Scan in progress"); return; } if (!HasFsApi()) { ide.Toast("No File System Access API in this browser — the trash runs as the bundled export (copies + the recovery manifest to your downloads; the export reports no per-file progress and cannot be cancelled mid-archive).", "info", "Export path"); } if (HasFsApi()) { setProgress({ Done: 0, Total: records.length, Last: "" }); } void ide.ExecuteTrash(HasFsApi() ? trashRoot : null, { DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The trash failed: ${String((error as Error)?.message ?? error)}`, "danger", "Trash failed"); }); }} disabled={!records.length || (HasFsApi() && !trashRoot) || progress !== null || wizardScanLocked} title={HasFsApi() ? "Moves the selection into the .dupexam-trash folder under the picked root (the OS trash on the desktop build)" : "Exports copies + the recovery manifest — the source folder stays untouched (the archive download cannot report per-file progress)"}>
               {HasFsApi() ? `Move ${records.length.toLocaleString()} files to trash` : `Export ${records.length.toLocaleString()} file copies`}
             </Button>
           )}
           {ide.wizard === "delete" && (
-            <Button variant="destructive" onClick={() => { if (progress !== null) { return; } setProgress({ Done: 0, Total: records.length, Last: "" }); void ide.ExecuteDelete({ DryRun: dryRun, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The delete failed: ${String((error as Error)?.message ?? error)}`, "danger", "Delete failed"); }); }} disabled={(confirmText.trim().toUpperCase() !== "DELETE" && !dryRun) || progress !== null} title={dryRun ? "The dry run renders the removal list without the typed gate — nothing is deleted" : "Type DELETE first — the permanent removal needs the typed confirmation"}>
+            <Button variant="destructive" onClick={() => { if (progress !== null) { return; } if (wizardScanLocked) { ide.Toast("Locked while a scan runs — cancel or wait for the scan to settle first.", "warning", "Scan in progress"); return; } setProgress({ Done: 0, Total: records.length, Last: "" }); void ide.ExecuteDelete({ DryRun: dryRun, Secure: secureErase, OnProgress: (done, total, last) => setProgress({ Done: done, Total: total, Last: last }), ShouldCancel: () => cancelRef.current }).then(() => setProgress(null)).catch((error: unknown) => { setProgress(null); ide.Toast(`The delete failed: ${String((error as Error)?.message ?? error)}`, "danger", "Delete failed"); }); }} disabled={(confirmText.trim().toUpperCase() !== "DELETE" && !dryRun) || progress !== null || wizardScanLocked} title={dryRun ? "The dry run renders the removal list without the typed gate — nothing is deleted" : "Type DELETE first — the permanent removal needs the typed confirmation"}>
               {dryRun ? `Dry-run the ${records.length.toLocaleString()} removals` : "Delete permanently"}
             </Button>
           )}
@@ -1266,7 +1275,7 @@ export function AboutDialog() {
             </div>
           </div>
           <p className="text-xs text-[var(--text-muted)]">
-            The workbench: an eight-menu menubar over a resizable Sources sidebar (roots, criteria, run controls), a tabbed Scan / Results workspace, a resizable output panel, the Strategies / Recovery / Operations / Log / Wasted-by-folder modals under Tools, and the Smart Organizer's fourteen deterministic techniques under Organize. Detection runs the staged pipeline — enumeration and size grouping, the sampled quick checksums, the confirming full SHA-256, exact grouping, optional byte verification, optional similar matching with 21 selection strategies, recoverable dispositions and audit logging — entirely in the browser, no uploads. Scans read real folders through the File System Access API (Chromium) or the browser's directory input (Firefox/Safari); there is no synthetic data path. Write dispositions need the API — on Firefox/Safari, Move and Trash export a bundled ZIP of copies plus the recovery manifest (the source folder is never touched), while Delete is refused with the reason.
+            The workbench: an eight-menu menubar over a resizable Sources sidebar (roots, criteria, run controls), a tabbed Scan / Results workspace, a resizable output panel, the Strategies / Recovery / Operations / Log / Wasted-by-folder modals under Tools, and the Smart Organizer's eighteen deterministic techniques under Organize. Detection runs the staged pipeline — enumeration and size grouping, the sampled quick checksums, the confirming full SHA-256, exact grouping, optional byte verification, optional similar matching with 21 selection strategies, recoverable dispositions and audit logging — entirely in the browser, no uploads. Scans read real folders through the File System Access API (Chromium) or the browser's directory input (Firefox/Safari); there is no synthetic data path. Write dispositions need the API — on Firefox/Safari, Move and Trash export a bundled ZIP of copies plus the recovery manifest (the source folder is never touched), while Delete is refused with the reason.
           </p>
         </div>
       </DialogContent>
@@ -1331,7 +1340,7 @@ export function ToastStack() {
     danger: "border-[var(--danger)]",
   };
   return (
-    <div role={ide.settings.notifications.voice ? undefined : "status"} aria-live={ide.settings.notifications.voice ? "off" : "polite"} className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">
+    <div role={ide.settings.notifications.voice ? undefined : "status"} aria-live={ide.settings.notifications.voice ? "off" : "polite"} className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-[min(20rem,calc(100vw-2rem))] flex-col gap-2">
       {ide.toasts.length > 1 && (
         <div className="pointer-events-auto flex justify-end">
           <button type="button" onClick={() => ide.toasts.forEach((toast) => ide.DismissToast(toast.Id))} className="rounded border bg-[var(--surface)] px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--text)]" aria-label="Clear every notification">

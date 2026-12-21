@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-The desktop guide for the Electron shell on Windows, macOS and Linux: how electron-main.js boots the standalone server on the first free port from 3458 and wraps the identical /ide/ workbench, the fourteen origin-gated IPC bridges (OS trash, reveal, open-file, native picker, verified move, delete, text-file writes, empty-dir cleanup, config get/set, the path probe — the exit prompt rides window.dupexamDesktopClosePrompt through executeJavaScript, not IPC), and how directory-input grants carry real absolute disk paths. It also documents the four-stage build pipeline, the portable-plus-installer artifact table for all three platforms, the four dupexam-desktop.json settings rows, the dupexam:// deep links, the portable build's data/ folder, and the release workflow that attaches a SHA-256 sidecar to every artifact.
+The desktop guide for the Electron shell on Windows, macOS and Linux: how electron-main.js boots the standalone server on the first free port from 3458 and wraps the identical /ide/ workbench, the twenty-two origin-gated IPC bridges (OS trash, reveal, open-file, native picker, verified move, delete, text-file writes, empty-dir cleanup, config get/set, the path probe — the exit prompt rides window.dupexamDesktopClosePrompt through executeJavaScript, not IPC), and how directory-input grants carry real absolute disk paths. It also documents the four-stage build pipeline, the portable-plus-installer artifact table for all three platforms, the four dupexam-desktop.json settings rows, the dupexam:// deep links, the portable build's data/ folder, and the release workflow that attaches a SHA-256 sidecar to every artifact.
 ```
 
 {guilabel} The same workbench as a native window on Windows, macOS and Linux — the Electron shell, the OS-trash bridge, and the release artifacts.
@@ -84,8 +84,8 @@ flowchart LR
   F["scripts/gen-favicons.py<br/>cairosvg + Pillow"] -- "favicon.ico · icon.ico · splash-logo.png<br/>+ the favicon PNG suite" --> B["bun run build<br/>next build + copy-standalone.mjs"]
   B -- ".next/standalone/" --> D["scripts/dereference-standalone.js<br/>every symlink → its real target"]
   D -- "a self-contained tree" --> E["bunx electron-builder --win"]
-  E -- dist-desktop/ --> P["DupeXam-0.2.0-win-x64-Portable.exe"]
-  E -- dist-desktop/ --> S["DupeXam-0.2.0-win-x64-Setup.exe"]
+  E -- dist-desktop/ --> P["DupeXam-0.3.0-win-x64-Portable.exe"]
+  E -- dist-desktop/ --> S["DupeXam-0.3.0-win-x64-Setup.exe"]
   style E fill:#059669,color:#fff
 ```
 
@@ -102,9 +102,9 @@ The icon stage needs the Python side (`cairosvg`, `Pillow` — `pip install cair
 
 | Platform | Portable | Installer |
 | --- | --- | --- |
-| Windows x64 | `DupeXam-0.2.0-win-x64-Portable.exe` | `DupeXam-0.2.0-win-x64-Setup.exe` (NSIS, assisted) |
-| macOS x64 + arm64 | `DupeXam-0.2.0-mac-<arch>-Portable.zip` | `DupeXam-0.2.0-mac-<arch>-Setup.dmg` |
-| Linux x64 | `DupeXam-0.2.0-linux-x64-Portable.AppImage` | `DupeXam-0.2.0-linux-x64-Setup.deb` |
+| Windows x64 | `DupeXam-0.3.0-win-x64-Portable.exe` | `DupeXam-0.3.0-win-x64-Setup.exe` (NSIS, assisted) |
+| macOS x64 + arm64 | `DupeXam-0.3.0-mac-<arch>-Portable.zip` | `DupeXam-0.3.0-mac-<arch>-Setup.dmg` |
+| Linux x64 | `DupeXam-0.3.0-linux-x64-Portable.AppImage` | `DupeXam-0.3.0-linux-x64-Setup.deb` |
 
 ## The desktop shell settings
 
@@ -225,3 +225,19 @@ sha256sum -c checksums-macos.txt
 ```
 
 The download hub at https://hossambalaha.github.io/DupeXam/download/ lists the current artifacts per platform with the checksums and the verification commands.
+
+## The desktop integration set
+
+| Surface | What it does | The guard |
+| --- | --- | --- |
+| `dupexam://scan?path=…` | The deep link for automation: a script or a browser extension opens the workbench pointed at a folder | Every link asks its Allow/Deny confirmation; the grant and the scan stay the user's clicks |
+| Tray quick-scans | *Scan the clipboard path…* (reads the OS clipboard for a readable folder) and *Scan Downloads…* | The staging contract above — nothing auto-grants |
+| The watchdog | A 30-second settled-then-grown poll over the configured folders (`watchdogFolders` in `dupexam-desktop.json`); an arrival opens the workbench pointed at it with a notification | A poll, not `fs.watch` (an SMB share's watcher storms); disabled by default |
+| The folder context menu | Windows Explorer's "Scan with DupeXam" (the user-scope registry write) | The entry targets the deep link — the same confirmation gate |
+| The battery probe | The scan-start log names an on-battery run (`powerState`) | A log line; the throughput governor owns the throttle |
+| The drive classification | SSD / HDD / network from the volume the root sits on; the tuning table logs its lane/batch recommendation | A log line; the governor owns the lanes |
+| The memory-bounded verify | The `mmap-verify` bridge: multi-GB pairs compare through two 8 MiB windows in the main process | The in-page verify stays the default path |
+| The watchdog silent mode | `watchdogSilent`: the notification and the window raise are suppressed; the detection only logs | The log line names the silent mode — nothing pops up |
+| The webhook | The loopback-ONLY POST of a scan summary (127.0.0.1 / localhost) to a home-lab dashboard | A remote host is refused in the main process — the data cannot leak to the internet |
+| The secure erase | The shred disposition: two crypto-random overwrite passes, a truncate, then the unlink | The plain browser refuses the shred honestly |
+| The incremental manifest | Every completed move appends an fsynced JSON line to the `.recovery` file | The full manifest still lands at the end |

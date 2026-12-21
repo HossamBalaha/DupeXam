@@ -118,6 +118,9 @@ def VerifyIco(path, expectedSizes):
   reserved, iconType, count = struct.unpack_from("<HHH", data, 0)
   if (reserved != 0) or (iconType != 1) or (count != len(expectedSizes)):
     raise SystemExit(f"ICO verification failed for {path}: expected {len(expectedSizes)} directory entries, the file names {count}.")
+  # The 256-px entry assertion (electron-builder rejects a DESKTOP icon whose largest entry is under 256 — "Icon must be at least 256x256 pixels"; a degenerate directory with the right COUNT but no 256-px entry would die at pack time). Only the desktop icon.ico carries the requirement — the lightweight web favicon.ico legitimately stops at 48.
+  if os.path.basename(path) == "icon.ico" and 256 not in expectedSizes:
+    raise SystemExit(f"ICO verification failed for {path}: the requested sizes omit the 256-px entry the Windows packager requires.")
   found = []
   for i in range(count):
     widthByte, _, _, _, _, _, payloadSize, _ = struct.unpack_from("<BBBBHHII", data, 6 + i * 16)

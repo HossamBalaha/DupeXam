@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-The annotated repository tree of the application: every directory and file with a one-to-three-line note — the src/app pages (landing, download hub, IDE shell), the components (the dupexam workbench chrome, the site shell, the nine shadcn-style UI primitives), the 30 engine modules under src/lib/dupexam/, the 32 test suites, the launch and release scripts, the public assets, and the .github workflows. The closing Conventions section states the code rules: strict TypeScript, the useIde context over prop drilling, theme values reaching the DOM as CSS variables through ThemeToCssVars, and every menubar, sidebar and dialog string flowing through the central string table. Use it to find where a responsibility lives before reading the code.
+The annotated repository tree of the application: every directory and file with a one-to-three-line note — the src/app pages (landing, download hub, IDE shell), the components (the dupexam workbench chrome, the site shell, the nine shadcn-style UI primitives), the 34 engine modules under src/lib/dupexam/, the 34 test suites, the launch and release scripts, the public assets, and the .github workflows. The closing Conventions section states the code rules: strict TypeScript, the useIde context over prop drilling, theme values reaching the DOM as CSS variables through ThemeToCssVars, and every menubar, sidebar and dialog string flowing through the central string table. Use it to find where a responsibility lives before reading the code.
 ```
 
 {guilabel} The annotated repository tree of the application.
@@ -200,7 +200,7 @@ The tree above annotated every file; this table answers the reverse question —
 | The results surfaces | `src/components/dupexam/results-view.tsx` | Table, cards, gallery + the group-detail preview |
 | The organizer surfaces | `src/components/dupexam/organizer-dialog.tsx` | The two tabs, the cluster preview, the drawer, the tile menu |
 | The desktop shell | `electron-main.js` + `preload.js` | Single instance, tray, updater, IPC bridge |
-| The tests | `tests/*.test.ts` (32 suites) | Vitest; run with `bun run test` |
+| The tests | `tests/*.test.ts` (34 suites) | Vitest; run with `bun run test` |
 
 ## Conventions
 

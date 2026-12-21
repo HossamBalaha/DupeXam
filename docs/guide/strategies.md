@@ -37,7 +37,7 @@ Every strategy card in the Strategies dialog carries a **Preview keepers** butto
 
 ## The strategy registry
 
-Strategies come from the patterns used by established tools (dupeGuru's reference folder, fdupes' first instance, rdfind's first-encountered rule) and extend them with folder-order and structural rules:
+Strategies come from patterns long established across open-source duplicate finders (the reference-folder concept, the first-instance rule, the first-encountered rule) and extend them with folder-order and structural rules:
 
 | Strategy | Keeps |
 | --- | --- |
@@ -45,7 +45,7 @@ Strategies come from the patterns used by established tools (dupeGuru's referenc
 | Keep priority folder | The copy inside the highest-priority root — the first granted, reorderable per root. |
 | Keep shortest / longest path | The copy with the shortest / longest path string. |
 | Keep least / most nested | The copy with the fewest / most folder levels. |
-| Keep first / last in scan order | The first / last copy encountered (rdfind-style). |
+| Keep first / last in scan order | The first / last copy encountered (the classic first-encountered rule). |
 | Keep smallest / largest file | The copy by bytes — useful for fuzzy groups. |
 | Keep canonical name | The copy without copy/backup/v2 markers. |
 | Keep newest / oldest per folder | One survivor per folder that holds copies. |
@@ -84,6 +84,33 @@ The registry is defined in `src/lib/dupexam/selector.ts` and covered by a unit t
 | Folder-aware | Protect a folder | Everything inside the chosen folder survives; the copies outside are selected. |
 
 ## How each strategy chooses
+
+```{mermaid}
+mindmap
+  root((The 21 strategies))
+    By time
+      Keep oldest
+      Keep newest
+    By scan order
+      Keep first in scan order
+      Keep last in scan order
+    By location
+      Keep priority folder
+      Keep one per root
+    By size
+      Keep largest
+      Keep smallest
+    By name
+      Keep canonical name
+      Keep copy-ish
+    By nesting
+      Keep shallowest
+      Keep deepest
+    Folder-aware
+      Keep first in folder
+      Keep one in each folder
+      Protect a folder
+```
 
 One worked example — the same four-member sample group the in-app **?** modal uses, one duplicate set of PDFs spread across two granted roots (Archive granted first, Work second). A ✓ marks the member the strategy ticks as its keeper; a ✗ marks the member it crosses for disposal:
 

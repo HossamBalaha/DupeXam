@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-DupeXam is a local-first duplicate file workbench restyled as an IDE: scan folders with the File System Access API, verify duplicates with a staged SHA-256 pipeline, score fuzzy near-matches, pick keepers with selection strategies, move, trash, or delete the copies with full audit logging and a checksum-validated `.recovery` manifest — and reorganize a chaotic folder with the Smart Organizer's fourteen deterministic clustering techniques — all in a Next.js application that never leaves your machine.
+DupeXam is a local-first duplicate file workbench restyled as an IDE: scan folders with the File System Access API, verify duplicates with a staged SHA-256 pipeline, score fuzzy near-matches, pick keepers with selection strategies, move, trash, or delete the copies with full audit logging and a checksum-validated `.recovery` manifest — and reorganize a chaotic folder with the Smart Organizer's eighteen deterministic organizing techniques — all in a Next.js application that never leaves your machine.
 ```
 
 ```{raw} html
@@ -23,14 +23,14 @@ DupeXam is a local-first duplicate file workbench restyled as an IDE: scan folde
 
 **Version:** {{ dupeXamVersion }} · **License:** MIT · **Live app:** [hossambalaha.github.io/DupeXam](https://hossambalaha.github.io/DupeXam/) · **Source:** [github.com/HossamBalaha/DupeXam](https://github.com/HossamBalaha/DupeXam) · **Docs:** [dupexam.readthedocs.io](https://dupexam.readthedocs.io/)
 
-DupeXam {{ dupeXamVersion }} is a Next.js 16 application (App Router, Turbopack) with React 19, TypeScript in strict mode, Tailwind CSS v4, and Radix UI primitives, run with bun. The engine is implemented in TypeScript under `src/lib/dupexam/`, and the interface is a desktop IDE modeled on TeXam Studio: an eight-menu menubar (File, Edit, Selection, View, Tools, Organize, Window, Help) with a right quick-actions strip, a resizable sources sidebar over a tabbed workspace, a resizable bottom output panel, a clickable status footer, a command palette, a vertical-rail ten-tab settings dialog, the merged Strategies/Recovery/Operations/Log/Wasted-by-folder modals, and a first-run onboarding pair — an app wizard that finishes into a spotlight guided tour — backed by a themed modal host for every prompt, confirm, and alert. Scans read real folders only, and the same workbench ships as desktop builds for Windows, macOS and Linux.
+DupeXam {{ dupeXamVersion }} is a Next.js 16 application (App Router, Turbopack) with React 19, TypeScript in strict mode, Tailwind CSS v4, and Radix UI primitives, run with bun. The engine is implemented in TypeScript under `src/lib/dupexam/`, and the interface is a desktop-style IDE: an eight-menu menubar (File, Edit, Selection, View, Tools, Organize, Window, Help) with a right quick-actions strip, a resizable sources sidebar over a tabbed workspace, a resizable bottom output panel, a clickable status footer, a command palette, a vertical-rail ten-tab settings dialog, the merged Strategies/Recovery/Operations/Log/Wasted-by-folder modals, and a first-run onboarding pair — an app wizard that finishes into a spotlight guided tour — backed by a themed modal host for every prompt, confirm, and alert. Scans read real folders only, and the same workbench ships as desktop builds for Windows, macOS and Linux.
 
 ## Feature highlights
 
 - **The staged pipeline** — exact size grouping; a size-salted quick checksum sampling the head, middle and tail 64 KB bands (SHA-256 default or xxHash64 via WASM); the optional fast intermediate tier (full-file xxHash64); the confirming full SHA-256; duplicate grouping; and optional byte-by-byte verification. One shared worker pool and one resolution cache span every stage, every job reports liveness (a Start ping when it begins and a Progress ping per 8 MB chunk — a job is abandoned only after two minutes of zero progress, so slow-but-alive lanes never die), a file granted under two roots hashes once, and interrupted scans resume from the IndexedDB checkpoint.
 - **21 keeper strategies** in seven category submenus (by time, scan order, location, size, name, nesting, folder-aware) with keeper-safe selection set operations; **21 themes**; **3 dispositions** (move — recoverable; trash; delete — both plainly labeled not recoverable) with dry-run mode, source-digest verification, progress and cancel; **8 export formats** (CSV, JSON, HTML, Markdown, SQL, TSV, XML, log) each embedding the version and the criteria.
 - **Similar matching that groups variants** — transitive clustering, a perceptual dHash for images, content-derived signals above name identity, a configurable time horizon, and the "why did these match?" score decomposition.
-- **The Smart Organizer** — a chaotic folder becomes a structured one through fourteen deterministic techniques (extension and magic-byte routing; creation/modification/EXIF date hierarchies; exact Jaccard, MinHash-LSH with 16-band locality-sensitive hashing, 64-bit SimHash, Shannon entropy bands, 4×4×4 image color histograms, Markov stationary profiles; regex capture groups; the visual rule builder), every analysis running in the same 1-32 lane worker pool, every move guarded by the checksum-validated `.recovery` manifest + the IndexedDB backup that land before the first byte moves, and a one-click idempotent undo. No AI, no network — fixed mathematics over the file's own bytes. See {doc}`The Smart Organizer <guide/organizer>`.
+- **The Smart Organizer** — a chaotic folder becomes a structured one through eighteen deterministic techniques (extension and magic-byte routing; creation/modification/EXIF date hierarchies; exact Jaccard, MinHash-LSH with 16-band locality-sensitive hashing, 64-bit SimHash, Shannon entropy bands, 4×4×4 image color histograms, Markov stationary profiles; regex capture groups; the visual rule builder), every analysis running in the same 1-32 lane worker pool, every move guarded by the checksum-validated `.recovery` manifest + the IndexedDB backup that land before the first byte moves, and a one-click idempotent undo. No AI, no network — fixed mathematics over the file's own bytes. See {doc}`The Smart Organizer <guide/organizer>`.
 - **A recovery engine** with checksum-validated `OP-….recovery` manifests (persisted beside the destination copy), verify-only loading, a per-entry restore report, and mtime verification.
 - **An accessibility suite** with 11 switches, including color-vision-deficiency simulation via SVG `feColorMatrix` filters.
 - **Real scans only** — every record comes from a granted root (the picker, the whole-workspace drag-and-drop, or the directory input); there is no synthetic data path. The public site carries the landing page, the download hub and the live workbench at `/ide/`.
@@ -91,14 +91,14 @@ flowchart LR
 | Themes | 21 |
 | Pipeline stages | 5 named (size grouping, quick checksums, full hashes, grouping, byte verification — with the optional fast intermediate tier between quick and full) |
 | Quick-hash algorithms | 8 registered (xxHash64, xxHash32, xxHash3, CRC-32, MD5, SHA-1, SHA-256, BLAKE3 — compared in the performance guide) |
-| Desktop IPC bridges | 14 channels (the OS trash, the reveal, the open-file, the desktop config read + write, the native picker, the verified move, the delete, the text write, the empty-dir cleanup, the path probe — the exit prompt rides executeJavaScript, not IPC) |
+| Desktop IPC bridges | 22 channels (the OS trash, the reveal, the open-file, the desktop config read + write, the native picker, the verified move, the delete, the text write, the empty-dir cleanup, the path probe — the exit prompt rides executeJavaScript, not IPC) |
 | Exporters | 8 formats (CSV, JSON, HTML, Markdown, SQL, TSV, XML, log) |
 | Dispositions | 3 (move — recoverable; trash; delete — both not recoverable) |
 | Menubar menus | 8 (File, Edit, Selection, View, Tools, Organize, Window, Help) |
 | Results view modes | 5 (the table, the group cards, the thumbnail gallery, the biggest-wins list, the overview dashboard) |
 | Accessibility switches | 11 |
-| Settings tabs | 10 (Appearance, Accessibility, Interface, Behavior, Performance, Scan, Notifications, Data, Desktop) |
-| Unit tests | 327 across 32 suites (FIPS 180-4 SHA-256 vectors, CRC32, FNV-1a, the ZIP writer, the scanner, the engine, the release features, utils, the selection operations, the export escaping, the settings contracts, the picker contracts, the regression sets, the folder-grant machinery, the live-scan contracts and the streaming quick-hash scheduler) |
+| Settings tabs | 10 (Appearance, Accessibility, Interface, Behavior, Performance, Scan, Notifications, Organization, Data, Desktop) |
+| Unit tests | 348 across 34 suites (FIPS 180-4 SHA-256 vectors, CRC32, FNV-1a, the ZIP writer, the scanner, the engine, the release features, utils, the selection operations, the export escaping, the settings contracts, the picker contracts, the regression sets, the folder-grant machinery, the live-scan contracts and the streaming quick-hash scheduler) |
 
 ## The documentation map
 
@@ -161,8 +161,11 @@ developer/extending
 :maxdepth: 1
 
 privacy
+cookies
+terms
 safety
 security
 accessibility
 ip-notice
+release-notes
 ```

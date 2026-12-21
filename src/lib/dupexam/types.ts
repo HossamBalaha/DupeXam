@@ -30,6 +30,8 @@ export interface FileRecord {
   Synthetic: boolean;
   /** Reserved: 0 for every record (kept for manifest compatibility). */
   Seed: number;
+  /** True when the desktop bridge proved this path is a hard link (the inode carries more than one name on disk) or a symlink — such a record is NOT reclaimable by disposition (the bytes exist once; removing a link reclaims nothing), so the results row carries the link badge and the wasted-bytes math excludes it. Null/absent in the plain browser (no bridge — the flag is simply unknown, never guessed). */
+  IsLink?: boolean | null;
 }
 
 /** A duplicate group — exact (same full hash) or similar (scored pair). */
