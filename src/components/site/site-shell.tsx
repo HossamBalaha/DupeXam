@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Coffee, ExternalLink, GitBranch, Menu, Moon, Sun, X } from "lucide-react";
 import { APP_VERSION } from "@/lib/dupexam/config";
 import { ConsentGate } from "@/components/site/consent-gate";
+import { StyledTooltips } from "@/components/dupexam/styled-tooltips";
 
 /** The repository + author links (one definition for the nav, the footer and the CTAs). */
 export const SITE_LINKS = {
@@ -314,6 +315,8 @@ export function SiteShell({ active, children }: { active: string; children: Reac
         </div>
       </footer>
       <ScrollToTop />
+      {/* The styled-tooltip layer — every native title attribute on the public pages renders through the same themed card the workbench uses (the mobile-menu toggle, the QR chip, the version re-check, the badge rows). */}
+      <StyledTooltips />
       {/* The footer QR's enlarged viewer — the site-themed modal. */}
       <SupportQrModal open={supportQrOpen} onClose={() => setSupportQrOpen(false)} />
     </div>

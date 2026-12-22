@@ -15,7 +15,7 @@ The desktop build wraps the identical application: `electron-main.js` boots the 
 flowchart TD
   M[electron-main.js] --> C[Read dupexam-desktop.json<br/>the port + GPU fallback switches apply now]
   C --> P[Resolve a free port<br/>3458 upward — DUPEXAM_PORT overrides]
-  P --> S[Boot the standalone Next server in-process<br/>process.chdir + require(server.js) in the main<br/>process — no second runtime is spawned]
+  P --> S["Boot the standalone Next server in-process<br/>process.chdir + require(server.js) in the main<br/>process — no second runtime is spawned"]
   S --> W[Open the Electron window on /ide/<br/>the same workbench as the web build]
   W --> R[The renderer]
   R --> B{window.dupexamDesktop<br/>bridge present?}
@@ -39,6 +39,17 @@ The desktop build carries these OS bridges (each one an IPC channel gated to the
 | `writeTextFile` | `dupexam:write-text-file` | Writes one text file (the recovery manifest, the operation logs) into an absolute folder. |
 | `removeEmptyDir` | `dupexam:remove-empty-dir` | Removes one folder ONLY when it is empty — the artifacts cleanup after a restore. |
 | `pathExists` | `dupexam:path-exists` | Probes one absolute path (the remembered-folders existence check at recovery load). |
+| `fileSize` | `dupexam:file-size` | Reads one absolute path's byte size (the restore's idempotency check — a different file squatting under a recorded path is not the moved copy). |
+| `fileTimes` | `dupexam:file-times` | Reads the true creation/birth time (the organizer's By Creation Date technique on the desktop). |
+| `linkInfo` | `dupexam:link-info` | lstat + the hard-link count — flags size-colliding scan candidates whose inode carries more than one name (the link badge; excluded from reclaimable math). |
+| `mmapVerify` | `dupexam:mmap-verify` | The memory-bounded windowed byte-equality verify for multi-GB pairs (a memory map with a sliding window — never a whole-file buffer). |
+| `secureErase` | `dupexam:secure-erase` | The shred path behind the delete wizard's toggle: two crypto-random overwrite passes, truncate, unlink. |
+| `stripMetadata` | `dupexam:strip-metadata` | Zeroes the EXIF/ID3 header region in place (the organizer's privacy scrub when moving). |
+| `postWebhook` | `dupexam:post-webhook` | The loopback-only scan-summary POST for home-lab dashboards (any non-loopback URL is refused). |
+| `powerState` | `dupexam:power-state` | The battery/power probe (the scan pipeline reads it to skip GPU dispatches on battery saver). |
+| `driveInfo` | `dupexam:drive-info` | The SSD/HDD/network-drive classification (the tuning table the pipeline reads). |
+| `setProgress` | `dupexam:set-progress` | The taskbar-button progress ratio (the live scan percent). |
+| `appendManifestLine` | `dupexam:append-manifest-line` | The crash-resilient incremental manifest writer (every completed move appends an fsynced line). |
 
 ## The desktop file layer — real disk paths everywhere
 
@@ -91,7 +102,7 @@ flowchart LR
 
 | Stage | What it does | What breaks without it |
 | --- | --- | --- |
-| `python scripts/gen-favicons.py` | Renders `public/logo.svg` to the favicon PNG suite, the web `favicon.ico` (16/32/48), the desktop `icon.ico` (16–256) and the transparent `splash-logo.png` — assembling every ICO container byte-by-byte and self-verifying its directory (a degenerate file fails the script here, not the packaging six steps later) | No stamped icon on the executable, the installer, the window or the taskbar; no splash logo |
+| `python scripts/gen-favicons.py` | Renders `public/logo.svg` to the favicon PNG suite, the web `favicon.ico` (16/32/48), the desktop `icon.ico` (16–256) and the splash `splash-logo.png` (the rounded-tile mark on a transparent canvas — its corners are alpha, so it floats on any splash background with no bounding box; a solid-rect logo source would get its background stripped to alpha by the same generator) — assembling every ICO container byte-by-byte and self-verifying its directory (a degenerate file fails the script here, not the packaging six steps later) | No stamped icon on the executable, the installer, the window or the taskbar; no splash logo |
 | `bun run build` | Production Next.js build + the standalone server tree the shell boots | Nothing for the shell to serve |
 | `bun scripts/dereference-standalone.js` | Replaces every symlink inside `.next/standalone/` with a recursive copy of its target | The asar packager follows symlinks out of the archive — the installer ships broken paths |
 | `bunx electron-builder --win --publish never` | Packages the NSIS installer and the portable executable for Windows x64 | — (the packaging step itself) |

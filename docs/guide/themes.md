@@ -35,6 +35,31 @@ The 21 themes are defined in `src/lib/dupexam/themes.ts` and serialized to CSS v
 | High Contrast Light | light |
 | High Contrast Dark | dark |
 
+The moods at a glance — the palette of each entry in a few words, straight from the registry's own colors (no theme carries a description beyond its name and its tokens):
+
+| Theme | Mood |
+| --- | --- |
+| DupeXam Light (`dupexam-light`) | The neutral light default |
+| DupeXam Dark (`dupexam-dark`) | The neutral dark default |
+| GitHub Light (`github-light`) | GitHub's own light palette |
+| GitHub Dark (`github-dark`) | GitHub's own dark palette |
+| Catppuccin Latte (`catppuccin-latte`) | Soft pastel light |
+| Catppuccin Mocha (`catppuccin-mocha`) | Soft pastel dark |
+| Nord (`nord`) | Arctic blue-grey dark |
+| Nord Light (`nord-light`) | Arctic blue-grey light |
+| Paper Sepia (`paper-sepia`) | Warm aged-paper cream |
+| Gruvbox Light (`gruvbox-light`) | Warm retro light |
+| Gruvbox Dark (`gruvbox-dark`) | Warm retro dark |
+| Solarized Light (`solarized-light`) | The classic Solarized light |
+| Solarized Dark (`solarized-dark`) | The classic Solarized dark |
+| Cyberpunk (`cyberpunk`) | Neon pink on deep violet |
+| Matrix (`matrix`) | Terminal green on black |
+| Blueprint (`blueprint`) | Drafting-board blue |
+| Rosewood (`rosewood`) | Rose-tinted warm dark |
+| Alabaster (`alabaster`) | Clean near-white minimal |
+| High Contrast Light (`high-contrast-light`) | Pure black on pure white |
+| High Contrast Dark (`high-contrast-dark`) | Pure white on pure black, green accent |
+
 Themes are selected three ways: the settings dialog (Appearance tab), the View menu's Theme submenu (21 entries, active checkmarked), and the command palette's Themes group. Switching via the palette was verified in the browser check: `data-theme` on the document root changes to `dracula` and `--bg` resolves to `#282a36`.
 
 ## Live preview and cycling
@@ -43,7 +68,18 @@ The theme menus **preview on hover**: moving the pointer over an entry applies i
 
 ## Modes and typography
 
-`themeMode` can be light, dark, or **system** (follows the OS via `prefers-color-scheme`), toggled quickly with `Alt+T` or the View menu's Dark mode entry. The mode and the palette are **coherent by construction**: a dark palette always renders with the dark class on — picking a palette sets the mode to its family, switching the mode re-points a mismatched palette to the family's default, and the system mode follows the OS family live (an OS flip mid-session switches the palette with it):
+`themeMode` can be light, dark, or **system** (follows the OS via `prefers-color-scheme`), toggled quickly with `Alt+T` or the View menu's Dark mode entry. The mode and the palette are **coherent by construction**: a dark palette always renders with the dark class on — picking a palette sets the mode to its family, switching the mode re-points a mismatched palette to the family's default, and the system mode follows the OS family live (an OS flip mid-session switches the palette with it). The resolution chain from the stored id to the repainted interface:
+
+```{mermaid}
+flowchart LR
+    T["The stored themeId"] --> M{"System light/dark mode?"}
+    M -- "the palette's own family" --> R["The resolved theme"]
+    M -- "a mismatch re-points to the family default" --> R
+    R --> V["The CSS variables swap"]
+    style V fill:#059669,color:#fff
+```
+
+The state machine underneath the chain — how the mode flips, and what each flip does to the palette:
 
 ```{mermaid}
 stateDiagram-v2

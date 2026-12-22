@@ -73,11 +73,18 @@ restore settles every entry OK. The flag is the app's multi-recovery guard:
 
 ```{mermaid}
 stateDiagram-v2
-  M[Manifest written<br/>Restored: 0] --> R[Restorable<br/>the restore buttons unlock]
-  R --> S[Restore runs<br/>per-entry checksums]
-  S --> F[Failed entries remain] --> R
-  S --> D[Every entry settles OK<br/>Restored: 1 + RestoredAt stamped<br/>on disk and in the browser store]
-  D --> X[Locked forever<br/>loading names the settle date<br/>the buttons refuse]
+  M : Manifest written — the Restored flag is 0
+  R : Restorable — the restore buttons unlock
+  S : Restore runs — per-entry checksums
+  F : Failed entries remain
+  D : Every entry settles OK — the Restored flag is 1, RestoredAt stamped on disk and in the browser store
+  X : Locked forever — loading names the settle date, the buttons refuse
+  M --> R
+  R --> S
+  S --> F
+  F --> R
+  S --> D
+  D --> X
 ```
 
 | Flag | Meaning | What the app does |

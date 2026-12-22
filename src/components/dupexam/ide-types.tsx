@@ -252,6 +252,8 @@ export interface IdeActions {
   ExecuteMove(destination: FileSystemDirectoryHandle | { NativePath: string; NativeName: string }, structureMode: "preserve" | "flatten", conflictPolicy: "suffix" | "skip" | "overwrite", options?: DispositionOptions): Promise<void>;
   ExecuteTrash(trashRoot: FileSystemDirectoryHandle | null, options?: DispositionOptions): Promise<void>;
   ExecuteDelete(options?: DispositionOptions): Promise<void>;
+  /** Re-run the last failed move/trash/delete over exactly its not-done rows (the completion toast's Retry action lands here; the snapshot pins the row set and the original parameters so a mid-session selection change never redirects a destructive retry). */
+  RetryFailedDisposition(): void;
   LoadRecoveryText(text: string): boolean;
   /** The browser restore — one granted handle per required root name (the destination + the original trees). */
   RestoreRecovery(rootMap: Map<string, FileSystemDirectoryHandle>): Promise<void>;

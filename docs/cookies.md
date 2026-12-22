@@ -18,6 +18,34 @@ The hosted site's consent banner appears once on your first visit to a marketing
 
 The stored choice is a `localStorage` key (`dupexam.consent.v1`), which is not a cookie and carries nothing but your own answer. Pressing Escape on the banner answers Decline. The banner itself sets zero cookies before your answer — nothing is loaded or written pre-consent.
 
+The whole flow in one diagram — the visitor, the banner, the container, and the browser, with the two branches an answer can take:
+
+```{mermaid}
+sequenceDiagram
+    participant V as Visitor
+    participant B as The consent banner
+    participant T as The GTM container
+    participant W as The browser
+    V->>B: First visit to a marketing page
+    B->>V: Allow / Decline (Escape = Decline)
+    alt Allow
+        V->>T: Load the container
+        T->>W: Set the _ga cookies
+    else Decline
+        Note over V: No third-party script, no cookie
+    end
+```
+
+## Where each storage item lives
+
+| Item | Kind | Where it lives | Lifetime |
+| --- | --- | --- | --- |
+| `dupexam.consent.v1` | Your Allow/Decline and its timestamp | `localStorage` on this device, per site | Until you clear the site's data — the banner asks again after |
+| `_ga`, `_ga_<container-id>`, `__gid` | Google measurement cookies | The browser's cookie jar | Up to 2 years (24 hours for `__gid`) |
+| Session storage | None — the site keeps no session storage of any kind | Not applicable | Not applicable |
+
+The consent key and the measurement cookies never travel between devices and never leave the site they belong to. For the byte-level counterpart — where the workbench keeps its settings, sessions and manifests, all local and none of it cookies — see [privacy](./privacy.md).
+
 ## Every cookie the site can set
 
 | Cookie | Set by | Purpose | Lifetime | Controller |

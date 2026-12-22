@@ -8,10 +8,12 @@ import { AlertTriangle, ArrowDownUp, Boxes, CalendarClock, ChevronRight, CircleC
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { useFocusTrap } from "@/components/ui/focus-trap";
 import { MathText } from "@/components/dupexam/math-text";
 import { MediaThumb } from "@/components/dupexam/media-thumb";
 import { useIde, IsScanning, type OrganizerSession } from "@/components/dupexam/ide-state";
 import { SetOrganizerAnalyzing } from "@/lib/dupexam/organizer-analyzing";
+import { ProbeTreeDrift, BuildDriftSample } from "@/lib/dupexam/tree-drift";
 import { SetLiveOrganizerStats, EmptyOrganizerStats, GetLiveOrganizerStats, useLiveOrganizerStats, WaitForOrganizerResume, WakeOrganizerWaiters, type OrganizerAnalysisPhase } from "@/lib/dupexam/organizer-stats";
 import { LAYOUT_KEYS } from "@/lib/dupexam/config";
 import { DownloadText, FormatBytes, FormatDate, FormatDurationMs, ParseSize } from "@/lib/dupexam/utils";
@@ -20,7 +22,7 @@ import { GetDesktopBridge, OpenFileWithDefaultApp, RevealFileInFolder } from "@/
 import { OrganizerPool } from "@/lib/dupexam/organizer-pool";
 import { RuleBuilderCore } from "@/components/dupexam/rule-builder";
 import {
-  BuildOrganizePlan, ExecuteOrganize, LoadRuleSets, SaveRuleSets, TechniqueById, EXTENSION_CATEGORIES, ExportRuleSetJson, ImportRuleSetJson,
+  BuildOrganizePlan, ExecuteOrganize, LoadRuleSets, SaveRuleSets, TechniqueById, EXTENSION_CATEGORIES, ExportRuleSetJson, ImportRuleSetJson, ORGANIZE_TECHNIQUES,
   type OrganizeFile, type OrganizePlan, type OrganizeTechniqueId, type OrganizeRuleSet, type OrganizeTechnique,
 } from "@/lib/dupexam/organizer";
 
@@ -79,6 +81,9 @@ function useOrganizerRun(): OrganizerRunState {
 
 /** The run cancel probe (module-level — the cancel button in EITHER surface flips the ONE flag). */
 let organizerRunCancel = false;
+
+/** The auto-stop reason (the resume-time drift gate writes it — the analysis's own cancelled branches then tell the user WHY it stopped itself instead of a bare “cancelled”). */
+let organizerAutoStopReason = "";
 
 /** Request the running organize run to stop at the next file (the finished files stay moved; the manifest carries the truth). */
 function RequestOrganizerRunCancel(): void {
@@ -387,6 +392,16 @@ export function OrganizerTabBody() {
   }, [ide.organizerTechnique]);
   // The chosen root index (the session's root first, then the first root by default).
   const [rootIdx, setRootIdx] = React.useState(() => Math.max(0, ide.roots.findIndex((entry) => entry.Name.toLowerCase() === (ide.organizerSession?.RootName ?? "").toLowerCase())));
+  // The root-index CLAMP (the roots list is live under this keep-alive tab): a stale index pointed past the end whenever the roots shrank (root 3 selected, all roots removed, one folder dropped in) — the picker VISUALLY fell back to its first option while `ide.roots[rootIdx]` stayed undefined, so the Analyze button read "no root" and never re-enabled although a granted root sat right there in the select. The clamp re-aligns the state with what the picker displays, and a re-alignment after a SHRINK resets the plan (the old plan named a root that no longer exists).
+  const rootCount = ide.roots.length;
+  React.useEffect(() => {
+    setRootIdx((prev) => {
+      if (rootCount === 0) {
+        return prev === 0 ? prev : 0;
+      }
+      return prev >= rootCount || prev < 0 ? rootCount - 1 : prev;
+    });
+  }, [rootCount]);
   // The threshold (the technique's default; re-arms on a technique switch — one numeric state serves the similarity floors, the fractional distance ceilings and the integer Hamming ceiling alike).
   const [threshold, setThreshold] = React.useState(() => ide.organizerSession?.Descriptor.DefaultThreshold || TechniqueById("ext").DefaultThreshold || 0.6);
   // The regex draft.
@@ -407,6 +422,8 @@ export function OrganizerTabBody() {
   const [status, setStatus] = React.useState("");
   const [files, setFiles] = React.useState<OrganizeFile[]>([]);
   const [plan, setPlan] = React.useState<OrganizePlan | null>(ide.organizerSession?.Plan ?? null);
+  // The largest cluster by bytes (computed ONCE per plan — the old inline `slice().sort()[0]` ran the full sort on every render, and the preview tab re-renders at ~10 Hz during an organize run).
+  const topClusterKey = React.useMemo(() => (plan && plan.Clusters.length > 0 ? [...plan.Clusters].sort((a, b) => b.Bytes - a.Bytes)[0].Key : null), [plan]);
   // The cancel probe (the analysis).
   const cancelAnalyzeRef = React.useRef(false);
   // The pause probe + the paused flag (the scan's own mirror: the PAUSE parks the analysis between files — the pool dispatches nothing further while paused, an in-flight head-sample read finishes in under a second, and the resume pulse re-pumps the queue).
@@ -414,6 +431,8 @@ export function OrganizerTabBody() {
   const [analyzePaused, setAnalyzePaused] = React.useState(false);
   // The technique-explanation modal (the "?" affordance opens it; Escape closes — a window listener, because a backdrop div carries no focus).
   const [techniqueModalOpen, setTechniqueModalOpen] = React.useState(false);
+  // The modal's focus trap (the shared primitive — the Tab cycle stays inside the explanation, and the closing restores the "?" button's focus).
+  const techniqueModalTrap = useFocusTrap(techniqueModalOpen);
   React.useEffect(() => {
     if (!techniqueModalOpen) {
       return;
@@ -508,6 +527,17 @@ export function OrganizerTabBody() {
         Mtime: entry.File.lastModified,
         File: entry.File,
       });
+      // The cancel probe (the walk honors the button — a 200k-file enumeration otherwise outlives the click and the Cancel reads as dead).
+      if (cancelAnalyzeRef.current) {
+        break;
+      }
+      // The pause park (the scan's own contract): the enumeration walk parks between files while paused; the resume pulse re-pumps it (an in-flight yield settles in under a frame).
+      while (pauseAnalyzeRef.current && !cancelAnalyzeRef.current) {
+        await WaitForOrganizerResume();
+      }
+      if (cancelAnalyzeRef.current) {
+        break;
+      }
       // The cooperative yield (a 200k-file walk never freezes the tab).
       if (enumerated.length % 2500 === 0) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -533,6 +563,13 @@ export function OrganizerTabBody() {
           break;
         }
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      // The pause park (the scan's registered-waiter contract — the birth-time pass parks between batches while paused; the resume pulse re-pumps it).
+      while (pauseAnalyzeRef.current && !cancelAnalyzeRef.current) {
+        await WaitForOrganizerResume();
+      }
+      if (cancelAnalyzeRef.current) {
+        break;
       }
       // The OS path join (the bridge normalizes the separators).
       const outcome = await bridge.fileTimes(`${root.Granted.OsPath}/${file.RelPath}`).catch(() => null);
@@ -569,6 +606,16 @@ export function OrganizerTabBody() {
       const list = await enumerateRoot();
       setFiles(list);
       SetLiveOrganizerStats({ FilesSeen: list.length, BytesSeen: list.reduce((acc, file) => acc + file.Size, 0) });
+      // The cancelled-enumeration gate (the walk honors the Cancel button now): a partial list from a cancelled walk is NOT a tree — the analysis settles as cancelled instead of planning over half a folder (the non-content techniques never read a byte, so before this gate their Cancel click did literally nothing and the analysis completed anyway).
+      if (cancelAnalyzeRef.current) {
+        const autoReason = organizerAutoStopReason;
+        organizerAutoStopReason = "";
+        setPhase("idle");
+        setStatus("");
+        SetLiveOrganizerStats({ Phase: "idle", Paused: false });
+        ide.Toast(autoReason ? `The analysis stopped itself: ${autoReason} — re-analyze for a fresh enumeration of the tree as it stands now.` : "The analysis was cancelled — nothing moved.", "warning", autoReason ? "Analysis auto-stopped" : "Analysis cancelled");
+        return;
+      }
       if (list.length === 0) {
         setPhase("idle");
         setStatus("");
@@ -599,10 +646,13 @@ export function OrganizerTabBody() {
         fingerprints = outcome.Fingerprints;
         SetLiveOrganizerStats({ SamplesFailed: outcome.Failed, FailureReasons: [...(outcome.FailureReasons ?? [])].slice(0, 3), InlineFallback: outcome.InlineFallback, SamplesDone: outcome.Cancelled ? GetLiveOrganizerStats().SamplesDone : list.length });
         if (outcome.Cancelled) {
+          // The auto-stop reason (the resume-time drift gate names WHY the run refused to continue — a bare “cancelled” after a self-stop reads as a button click that never happened).
+          const autoReason = organizerAutoStopReason;
+          organizerAutoStopReason = "";
           setPhase("idle");
           setStatus("");
           SetLiveOrganizerStats({ Phase: "idle", Paused: false });
-          ide.Toast("The analysis was cancelled — nothing moved.", "info", "Analysis cancelled");
+          ide.Toast(autoReason ? `The analysis stopped itself: ${autoReason} — re-analyze for a fresh enumeration of the tree as it stands now.` : "The analysis was cancelled — nothing moved.", "warning", autoReason ? "Analysis auto-stopped" : "Analysis cancelled");
           return;
         }
         // The honest failure board — NEVER a console-only line: a fingerprint failure class reads as "the By-Content techniques return empty" when it stays invisible, so the first DISTINCT reasons land in a toast AND in the plan's own notes (the reasons join with "; " between distinct classes — the old " | " bar read as a broken table when a placeholder landed beside a reason).
@@ -667,6 +717,39 @@ export function OrganizerTabBody() {
     }
   };
 
+  /** Resume the paused analysis through the drift gate: the pause may have lasted minutes, and the world under the grant can change while the run sits parked — roots leave the Sources sidebar, folders get deleted on disk, the browser grant gets revoked. The gate re-verifies the captured root against the live sidebar list and probes a spread sample of the enumerated paths BEFORE the resume pulse re-pumps anything; a drift settles the analysis as auto-stopped with the reason named, never a resume onto a vanished tree (the exact scan-side contract — one uniform behavior across both engines). */
+  const resumeAnalysis = async () => {
+    if (!analyzePaused) {
+      return;
+    }
+    // The drift probe (the captured root + the live sidebar + the enumerated sample).
+    const capturedRoot = root;
+    if (capturedRoot) {
+      const drift = await ProbeTreeDrift([capturedRoot], ide.roots.map((entry) => entry.Name), BuildDriftSample(files.map((file) => ({ RootName: capturedRoot.Name, RelPath: file.RelPath }))));
+      if (drift.Drifted) {
+        // The auto-stop (the same semantics as the Cancel click, with the reason named): the parked loops wake, the pool settles cancelled, the analysis's own cancelled branch tells the user WHY.
+        organizerAutoStopReason = drift.Reason;
+        cancelAnalyzeRef.current = true;
+        pauseAnalyzeRef.current = false;
+        WakeOrganizerWaiters();
+        poolRef.current?.Cancel();
+        setAnalyzePaused(false);
+        Logger.Warn("The organizer analysis auto-stopped on resume", drift.Reason);
+        return;
+      }
+      // The honest notice (the probe could not verify an input-mode root's disk state — the resume proceeds on the in-memory snapshot).
+      if (!drift.Probed && files.length > 0) {
+        ide.Toast("This root's disk state cannot be probed in this browser (an in-memory snapshot) — the analysis resumes on the enumerated snapshot.", "info", "Resume unchecked");
+      }
+    }
+    // The resume pulse (the parked enumeration walk / birth-time pass / pool queue re-pump).
+    pauseAnalyzeRef.current = false;
+    setAnalyzePaused(false);
+    WakeOrganizerWaiters();
+    poolRef.current?.ResumePump();
+    SetLiveOrganizerStats({ Paused: false });
+  };
+
   // The busy flag (the pickers disable while the analysis or the run works).
   const busy = phase === "enumerating" || phase === "fingerprinting" || phase === "planning" || run.Running;
   // The analyze label (the re-run names itself).
@@ -679,7 +762,7 @@ export function OrganizerTabBody() {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold"><Boxes className="size-4 text-[var(--primary)]" aria-hidden="true" /> The Smart Organizer</h2>
-            <p className="mt-0.5 text-xs text-[var(--text-muted)]">Thirteen deterministic techniques — no AI, no network — every move guarded by a checksum-validated recovery manifest that lands before the first byte moves.</p>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">{ORGANIZE_TECHNIQUES.length} deterministic techniques — no AI, no network — every move guarded by a checksum-validated recovery manifest that lands before the first byte moves.</p>
           </div>
           <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs" onClick={() => void ide.UndoLastOrganization()} title="The newest unrestored organizer manifest loads into the recovery dialog — the same preview, remembered-folders and restore-report flow a loaded .recovery file gets">
             <Undo2 className="size-3.5" /> Undo last organization
@@ -825,7 +908,7 @@ export function OrganizerTabBody() {
               {(phase === "enumerating" || phase === "fingerprinting" || phase === "planning") && (
                 <>
                   {analyzePaused ? (
-                    <Button variant="outline" size="sm" className="h-7 text-xs" title="Resume the paused analysis — the fingerprint lanes continue exactly where they parked" onClick={() => { pauseAnalyzeRef.current = false; setAnalyzePaused(false); WakeOrganizerWaiters(); poolRef.current?.ResumePump(); SetLiveOrganizerStats({ Paused: false }); }}>
+                    <Button variant="outline" size="sm" className="h-7 text-xs" title="Resume the paused analysis — the tree is re-verified first (a root or folder that vanished while paused stops the analysis instead of resuming onto a stale world), then the fingerprint lanes continue exactly where they parked" onClick={() => void resumeAnalysis()}>
                       <Play className="size-3.5" /> Resume
                     </Button>
                   ) : (
@@ -887,7 +970,7 @@ export function OrganizerTabBody() {
                   </div>
                   <div className="rounded-md border bg-[var(--surface)] px-2.5 py-1.5">
                     <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">Top destination</div>
-                    <div className="truncate font-mono text-xs font-semibold" title={plan.Clusters.length > 0 ? `The largest cluster by bytes: ${plan.Clusters.slice().sort((a, b) => b.Bytes - a.Bytes)[0].Key}` : "No clusters"}>{plan.Clusters.length > 0 ? plan.Clusters.slice().sort((a, b) => b.Bytes - a.Bytes)[0].Key : "—"}</div>
+                    <div className="truncate font-mono text-xs font-semibold" title={topClusterKey ? `The largest cluster by bytes: ${topClusterKey}` : "No clusters"}>{topClusterKey ?? "—"}</div>
                   </div>
                 </div>
                 {/* The shared run panel (the dry-run + the organize + the live progress). */}
@@ -949,7 +1032,7 @@ export function OrganizerTabBody() {
             </div>
             {/* The technique modal (the detail panel's own body — HOW / WHAT / OUTPUT + the live threshold line — rendered as a themed dialog; the picker below keeps its one-line hint). */}
             {techniqueModalOpen && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={`The ${descriptor.Label} technique explained`} onClick={() => setTechniqueModalOpen(false)} onKeyDown={(event) => { if (event.key === "Escape") { setTechniqueModalOpen(false); } }}>
+              <div ref={techniqueModalTrap} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={`The ${descriptor.Label} technique explained`} onClick={() => setTechniqueModalOpen(false)} onKeyDown={(event) => { if (event.key === "Escape") { setTechniqueModalOpen(false); } }}>
                 <div className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-lg border bg-[var(--surface)] p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="flex items-center gap-2 text-sm font-semibold"><Info className="size-4 text-[var(--primary)]" aria-hidden="true" /> The {descriptor.Label} technique</h3>
@@ -1023,33 +1106,39 @@ export function OrganizerPreviewTabBody() {
   // The tree-epoch verdicts: STALE (a restore/disposition/other organization moved files since this analysis) and SETTLED (this plan already organized — the run panel locks).
   const stale = session !== null && session.TreeVersion !== ide.treeVersion;
   const settled = session?.Settled === true;
-  // The per-cluster file rows (built once per render from the plan's entries — the Idx space indexes the session's files; the File handle rides along so the media previews resolve without a second lookup). A null session renders empty maps (the empty-state return below owns that screen).
-  const rowsByCluster = new Map<string, { Idx: number; Name: string; RelPath: string; Size: number; File: File | null; Ext: string }[]>();
-  const matchedIdx = new Set<number>();
-  for (const entry of session?.Plan.Entries ?? []) {
-    const file = session?.Files[entry.Idx];
-    if (!file) {
-      continue;
+  // The per-cluster file rows (MEMOIZED on the session identity — the derivation walks every plan entry and every file; the preview tab re-renders at ~10 Hz during an organize run, and the unmemoized rebuild burned that whole walk on every tick. The Idx space indexes the session's files; the File handle rides along so the media previews resolve without a second lookup). A null session renders empty maps (the empty-state return below owns that screen).
+  const { rowsByCluster, matchedIdx } = React.useMemo(() => {
+    const rowsByCluster = new Map<string, { Idx: number; Name: string; RelPath: string; Size: number; File: File | null; Ext: string }[]>();
+    const matchedIdx = new Set<number>();
+    for (const entry of session?.Plan.Entries ?? []) {
+      const file = session?.Files[entry.Idx];
+      if (!file) {
+        continue;
+      }
+      matchedIdx.add(entry.Idx);
+      const rows = rowsByCluster.get(entry.ClusterKey) ?? [];
+      rows.push({ Idx: file.Idx, Name: file.Name, RelPath: file.RelPath, Size: file.Size, File: file.File ?? null, Ext: file.Ext });
+      rowsByCluster.set(entry.ClusterKey, rows);
     }
-    matchedIdx.add(entry.Idx);
-    const rows = rowsByCluster.get(entry.ClusterKey) ?? [];
-    rows.push({ Idx: file.Idx, Name: file.Name, RelPath: file.RelPath, Size: file.Size, File: file.File ?? null, Ext: file.Ext });
-    rowsByCluster.set(entry.ClusterKey, rows);
-  }
+    return { rowsByCluster, matchedIdx };
+  }, [session]);
   // The unmatched files (the entries the technique left in place — the Set probe, never the O(files × entries) walk).
   const unmatched = (session?.Files ?? []).filter((file) => !matchedIdx.has(file.Idx));
-  // The per-cluster extension chips (the top 3 extensions by file count — a cluster's composition at a glance).
-  const extChipsByCluster = new Map<string, { Ext: string; Count: number }[]>();
-  for (const [key, rows] of rowsByCluster) {
-    // The extension tally.
-    const tally = new Map<string, number>();
-    for (const row of rows) {
-      const dot = row.Name.lastIndexOf(".");
-      const ext = dot > 0 ? row.Name.slice(dot).toLowerCase() : "(none)";
-      tally.set(ext, (tally.get(ext) ?? 0) + 1);
+  // The per-cluster extension chips (MEMOIZED with the rows — the top 3 extensions by file count, a cluster's composition at a glance; rebuilt only when the session changes).
+  const extChipsByCluster = React.useMemo(() => {
+    const extChipsByCluster = new Map<string, { Ext: string; Count: number }[]>();
+    for (const [key, rows] of rowsByCluster) {
+      // The extension tally.
+      const tally = new Map<string, number>();
+      for (const row of rows) {
+        const dot = row.Name.lastIndexOf(".");
+        const ext = dot > 0 ? row.Name.slice(dot).toLowerCase() : "(none)";
+        tally.set(ext, (tally.get(ext) ?? 0) + 1);
+      }
+      extChipsByCluster.set(key, [...tally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([Ext, Count]) => ({ Ext, Count })));
     }
-    extChipsByCluster.set(key, [...tally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([Ext, Count]) => ({ Ext, Count })));
-  }
+    return extChipsByCluster;
+  }, [rowsByCluster]);
   // The search + the sort applied to the cluster list (the biggest cluster surfaces first under "size"; "plan" keeps the build order).
   const needle = settledClusterQuery.trim().toLowerCase();
   const visibleClusters = (session?.Plan.Clusters ?? [])
@@ -1074,12 +1163,14 @@ export function OrganizerPreviewTabBody() {
       return next;
     });
   };
-  // The cap lift.
-  const lift = (key: string) => {
-    setCaps((prev) => new Map(prev).set(key, (prev.get(key) ?? 25) * 4));
+  // The cap lift (the "Show all" button LIFTS the cap to the full row count — a quadrupling lift once left a 500-file cluster still truncated at 100 rows behind a label that said "all").
+  const lift = (key: string, total: number) => {
+    setCaps((prev) => new Map(prev).set(key, total));
   };
-  // The landed-session auto-open (the FIRST cluster of a fresh analysis opens once — the "landed onto a collapsed board" gap: a new session rendered an all-collapsed list and the user clicked before anything was reviewable). Hoisted ABOVE the empty-state return so the hook order never varies.
+  // The landed-session auto-open (the FIRST cluster of a fresh analysis opens once — the "landed onto a collapsed board" gap: a new session rendered an all-collapsed list and the user clicked before anything was reviewable). A NEW session also resets the preview/compare drawer — a stale previewIdx survived into the new session's file array and opened the drawer on a DIFFERENT file (a re-analysis reindexes everything). Hoisted ABOVE the empty-state return so the hook order never varies.
   React.useEffect(() => {
+    setPreviewIdx(null);
+    setCompareIdx(null);
     if (session?.Plan.Clusters.length && session.Plan.Clusters.length > 0) {
       const firstKey = session.Plan.Clusters[0].Key;
       setExpanded((prev) => (prev.size === 0 ? new Set([firstKey]) : prev));
@@ -1274,7 +1365,7 @@ export function OrganizerPreviewTabBody() {
                       </ul>
                     )}
                     {rows.length > cap && (
-                      <button type="button" onClick={() => lift(cluster.Key)} className="mt-1.5 rounded border px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--text)]">
+                      <button type="button" onClick={() => lift(cluster.Key, rows.length)} className="mt-1.5 rounded border px-2 py-0.5 text-[10px] text-[var(--text-muted)] hover:text-[var(--text)]">
                         Show all {rows.length.toLocaleString()} file{rows.length === 1 ? "" : "s"}
                       </button>
                     )}
@@ -1406,6 +1497,8 @@ function OrganizerFileDrawer({ session, idx, clusterRows, compareIdx, onPickComp
   const [readError, setReadError] = React.useState<string | null>(null);
   // The image lightbox (click the drawer's thumbnail to enlarge — the full-viewport picture with the name, Escape or a click closes).
   const [lightbox, setLightbox] = React.useState(false);
+  // The lightbox's focus trap (the shared primitive — the Tab cycle stays inside the picture view, and the closing restores the thumbnail's focus).
+  const lightboxTrap = useFocusTrap(lightbox);
   // The lightbox's Escape close (a WINDOW listener — the overlay div never owns the keyboard focus).
   React.useEffect(() => {
     if (!lightbox) {
@@ -1641,7 +1734,7 @@ function OrganizerFileDrawer({ session, idx, clusterRows, compareIdx, onPickComp
       </div>
       {/* The image lightbox (the results board's enlarge rhythm — click the thumbnail, see the picture full-viewport with its name; Escape, the X or a backdrop click closes). */}
       {lightbox && imageUrl && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[color-mix(in_srgb,var(--bg)_88%,black)] p-4" role="dialog" aria-modal="true" aria-label={`The enlarged ${file.Name}`} onClick={() => setLightbox(false)} onKeyDown={(event) => { if (event.key === "Escape") { setLightbox(false); } }}>
+        <div ref={lightboxTrap} className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-[color-mix(in_srgb,var(--bg)_88%,black)] p-4" role="dialog" aria-modal="true" aria-label={`The enlarged ${file.Name}`} onClick={() => setLightbox(false)} onKeyDown={(event) => { if (event.key === "Escape") { setLightbox(false); } }}>
           <img src={imageUrl} alt={`The enlarged ${file.Name}`} className="max-h-[80vh] max-w-full rounded border object-contain" onClick={(event) => event.stopPropagation()} />
           <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]" onClick={(event) => event.stopPropagation()}>
             <span className="max-w-[60vw] truncate font-mono" title={file.Name}>{file.Name}</span>
@@ -1654,10 +1747,7 @@ function OrganizerFileDrawer({ session, idx, clusterRows, compareIdx, onPickComp
   );
 }
 
-/** The per-family technique order (the picker's option groups mirror the registry's families). */
-const ORGANIZE_TECHNIQUE_IDS_FOR_SELECT: Record<"type" | "date" | "content" | "pattern", OrganizeTechniqueId[]> = {
-  type: ["ext", "magic"],
-  date: ["date-created", "date-modified", "date-exif"],
-  content: ["content-jaccard", "content-metadata", "content-entropy", "content-simhash", "content-histogram", "content-minhash", "content-markov"],
-  pattern: ["pattern-regex", "rules"],
-};
+/** The per-family technique order (the picker's option groups DERIVE from the registry's own families — a hand-maintained id list once lagged the registry and four techniques (the visual, audio and keyframe media techniques plus the versioned-name grouping) were unreachable from the picker entirely; the registry is now the single source, every technique selectable). */
+const ORGANIZE_TECHNIQUE_IDS_FOR_SELECT: Record<"type" | "date" | "content" | "pattern", OrganizeTechniqueId[]> = Object.fromEntries(
+  (["type", "date", "content", "pattern"] as const).map((family) => [family, ORGANIZE_TECHNIQUES.filter((technique) => technique.Family === family).map((technique) => technique.Id)]),
+) as Record<"type" | "date" | "content" | "pattern", OrganizeTechniqueId[]>;

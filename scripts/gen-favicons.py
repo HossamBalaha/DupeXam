@@ -49,26 +49,30 @@ if not os.path.isfile(SVG):
 
 
 def make_background_transparent(img, tolerance=40):
-  """Strip a uniform opaque background to alpha, sampled from the corner.
+  """Strip a uniform opaque background rect to alpha, sampled from the corner.
 
-  If the corner pixel is already transparent (the SVG has no background
-  rect), the image is returned untouched. Otherwise every pixel within
-  `tolerance` of the corner color is made fully transparent, leaving the
-  logo glyph floating on alpha.
+  This exists for logo sources that carry a solid background rectangle: every
+  pixel within `tolerance` of the corner color becomes fully transparent,
+  leaving the mark floating on alpha. The CURRENT logo.svg needs none of it —
+  its rounded emerald tile already renders with transparent corners (the
+  corner alpha reads 0), so the probe returns the image untouched and the
+  splash keeps the full rounded-tile mark. The strip stays armed for a future
+  logo that switches to a solid-rect source; the honest report below says
+  which path ran.
   """
   img = img.convert("RGBA")
   px = img.load()
   width, height = img.size
   bg = px[0, 0]
-  # Already transparent at the corner -> nothing to strip.
+  # Already transparent at the corner -> the rounded-tile logo: nothing to strip.
   if bg[3] != 255:
-    return img
+    return img, False
   for y in range(height):
     for x in range(width):
       r, g, b, a = px[x, y]
       if abs(r - bg[0]) <= tolerance and abs(g - bg[1]) <= tolerance and abs(b - bg[2]) <= tolerance:
         px[x, y] = (r, g, b, 0)
-  return img
+  return img, True
 
 
 def RenderPngBytes(size):
@@ -165,12 +169,18 @@ WriteIco(os.path.join(PUBLIC, "icon.ico"), [16, 32, 48, 64, 128, 256])
 VerifyIco(os.path.join(PUBLIC, "favicon.ico"), [16, 32, 48])
 VerifyIco(os.path.join(PUBLIC, "icon.ico"), [16, 32, 48, 64, 128, 256])
 
-# splash-logo.png — transparent-background variant for the Electron splash.
-# The OS icons above stay opaque; only this file is alpha-stripped.
+# splash-logo.png — the Electron splash variant. The OS icons above stay
+# opaque; this render keeps its alpha channel. The CURRENT rounded-tile logo
+# already floats on any splash background (the tile's corners are alpha), so
+# the strip reports which path ran instead of silently producing a
+# byte-identical twin of android-chrome-512x512.png.
 if logo_512_rgba is not None:
-  splash_img = make_background_transparent(logo_512_rgba)
+  splash_img, stripped = make_background_transparent(logo_512_rgba)
   splash_img.save(os.path.join(PUBLIC, "splash-logo.png"))
-  print("  splash-logo.png (512x512, transparent background)")
+  if stripped:
+    print("  splash-logo.png (512x512, background rect stripped to alpha)")
+  else:
+    print("  splash-logo.png (512x512, rounded-tile mark — corners already transparent, nothing stripped)")
 
 # maskable-192x192.png / maskable-512x512.png — the DEDICATED adaptive-icon art.
 # The site.webmanifest previously declared the FULL-BLEED "any" icons as maskable

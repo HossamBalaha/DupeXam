@@ -118,7 +118,7 @@ function MakeState(patch: Record<string, unknown> = {}): IdeState {
     groups: [],
     selected: new Set<number>(),
     keepers: new Set<number>(),
-    scan: { Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, BytesSeen: 0, Rate: 0, StartedAt: 0, Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: 0 },
+    scan: { Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, FilesFiltered: 0, BytesSeen: 0, Rate: 0, StartedAt: 0, Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: 0 },
     progress: null,
     criteria: { MinSize: settings.scan.minSize, MaxSize: "", Exts: "", Exclude: settings.scan.defaultExclude, Includes: settings.scan.defaultIncludes, SkipHidden: settings.scan.skipHidden, SkipZero: settings.scan.skipZero, Similar: settings.scan.similar, ScoreMin: settings.scan.scoreMin, TimeHorizon: settings.scan.timeHorizonDays, VerifyBytes: settings.scan.verifyBytes },
     lastScanCriteria: null,

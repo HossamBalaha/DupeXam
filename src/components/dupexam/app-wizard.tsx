@@ -45,7 +45,12 @@ export function AppWizard({ onFinish }: { onFinish(startTour: boolean): void }) 
     const staged = pendingCriteria.current;
     pendingCriteria.current = null;
     if (staged) {
-      ide.UpdateCriteria(staged);
+      // The drafts-differ gate: the staged quartet commits ONLY when it truly differs from the live criteria — the unmount commit used to re-submit unchanged drafts verbatim, and a wizard closed mid-scan answered with a spurious "criteria locked" toast (the guard fires on ANY UpdateCriteria call, not only a real change).
+      const live = ide.criteria;
+      const unchanged = staged.MinSize === live.MinSize && staged.SkipHidden === live.SkipHidden && staged.Similar === live.Similar && staged.VerifyBytes === live.VerifyBytes;
+      if (!unchanged) {
+        ide.UpdateCriteria(staged);
+      }
     }
   };
   // The staging sweep (every draft change re-stages the current quartet — the write-through stays deferred to the step boundary).

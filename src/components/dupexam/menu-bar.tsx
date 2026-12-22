@@ -5,7 +5,7 @@ import { PhaseLabel } from "@/components/dupexam/status-footer";
 import * as React from "react";
 import { Activity, ArrowDownUp, Ban, BookOpen, Boxes, Check, CheckSquare, CircleStop, Clock, Coffee, Command, Copy, Download, Eraser, FileDown, FlaskConical, FolderInput, FolderOpen, FolderSearch, FolderTree, Github, Grid2x2, History, Images, Info, Keyboard, Layers, LayoutDashboard, LayoutGrid, ListChecks, ListFilter, Map, Menu, Moon, Palette, PanelBottom, PanelLeft, Pause, Play, RotateCcw, Rows2, Ruler, Scale, Settings, Sparkles, Sun, Table2, Target, Trophy, Type, Undo2, UserRound, Wand2, X } from "lucide-react";
 import { Menubar, MenubarCheckboxItem, MenubarContent, MenubarItem, MenubarLabel, MenubarMenu, MenubarSeparator, MenubarShortcut, MenubarSub, MenubarSubContent, MenubarSubTrigger, MenubarTrigger, MenuTooltipsProvider } from "@/components/ui/menubar";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Hint, HintProvider } from "@/components/dupexam/hint";
 import { useIde, useModals, IsScanning } from "@/components/dupexam/ide-state";
 import { STRATEGIES, STRATEGY_CATEGORIES, type StrategyCategory } from "@/lib/dupexam/selector";
@@ -13,7 +13,7 @@ import { LoadRecentStrategies } from "@/components/dupexam/ide-actions";
 import { RequestScanCancel } from "@/components/dupexam/scan-view";
 import { AllThemes, FindTheme, ThemeToCssVars } from "@/lib/dupexam/themes";
 import { APP_VERSION, PublicAsset } from "@/lib/dupexam/config";
-import { ExportResults, FilteredFiles, type ExportFormat } from "@/lib/dupexam/results";
+import {EXPORT_FORMATS,  ExportResults, FilteredFiles, type ExportFormat } from "@/lib/dupexam/results";
 import { UseString } from "@/lib/dupexam/strings";
 
 /** The project links (the canonical repository and docs homes). */
@@ -23,8 +23,8 @@ const LINKS = {
   Author: "https://hossambalaha.github.io/",
 };
 
-/** The export format list (shared with the Results toolbar). */
-const EXPORTS: ExportFormat[] = ["csv", "json", "html", "markdown", "sql", "tsv", "xml", "log"];
+/** The export format list (ONE shared registry — lib/dupexam/results.ts carries it; the menubar and the Results toolbar read the same source). */
+const EXPORTS = EXPORT_FORMATS;
 
 /** The menu string accessor — the central STRINGS seam (lib/dupexam/strings.ts) carries the menubar, the sidebar and the dialog titles; a translation replaces the values, not the JSX. */
 const UseMenuString = UseString;
@@ -72,8 +72,11 @@ export function DupexamMenuBar() {
     return () => window.removeEventListener("dupexam:select-by-pattern", handler);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the handler reads the stable actions surface only (ide/modals re-bind per render with identical behavior); the pattern prompt itself carries no state.
   }, []);
-  // The exportable indices (computed once per state change, never per menu open).
-  const exportableIndices = React.useMemo(() => (ide.selected.size ? [...ide.selected] : FilteredFiles(ide.files, ide.groups, ide.filter)), [ide.selected, ide.files, ide.groups, ide.filter]);
+  // The exportable indices (LAZY — the old memo re-ran the full O(files) filter on every keystroke of the results search box because `ide.filter` changes identity per keystroke; the set is derived only when the Export submenu actually opens).
+  const [exportableIndices, setExportableIndices] = React.useState<number[]>([]);
+  const refreshExportableIndices = React.useCallback(() => {
+    setExportableIndices(ide.selected.size ? [...ide.selected] : FilteredFiles(ide.files, ide.groups, ide.filter));
+  }, [ide.selected, ide.files, ide.groups, ide.filter]);
   // The export closure.
   const exportAs = (format: ExportFormat) => () => {
     // The exported indices.
@@ -172,8 +175,8 @@ export function DupexamMenuBar() {
                 <Ban className="size-4" /> {UseMenuString("edit.clear")}
               </MenubarItem>
               <MenubarSeparator />
-              {/* The export results submenu (the eight-format exporter's single menu home — the flat block that used to pad the File menu is gone, so the exporter lives in ONE place beside the selection operations that produce its scope). The submenu and every item inside it disable until a scan produced rows. */}
-              <MenubarSub>
+              {/* The export results submenu (the eight-format exporter's single menu home — the flat block that used to pad the File menu is gone, so the exporter lives in ONE place beside the selection operations that produce its scope). The submenu and every item inside it disable until a scan produced rows; the OPEN refreshes the exportable set lazily (the old eager memo re-ran the full O(files) filter on every keystroke of the results search). */}
+              <MenubarSub onOpenChange={(open: boolean) => { if (open) { refreshExportableIndices(); } }}>
                 <MenubarSubTrigger disabled={ide.files.length === 0} title={ide.files.length === 0 ? "Needs a completed scan — run a scan over the granted roots first" : "Exports the selected members when a selection exists, otherwise every row that passes the current filter"}>
                   <FileDown className="size-4" /> {UseMenuString("file.exports")}
                 </MenubarSubTrigger>
@@ -630,11 +633,11 @@ export function DupexamMenuBar() {
                   <DropdownMenuSubContent onMouseLeave={RestoreThemeFromSettings} onBlur={(event: React.FocusEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { RestoreThemeFromSettings(); } }}>
                     {/* The hover OR FOCUS preview per item (keyboard parity with the View ▸ Theme submenu — a keyboard user once had to commit blind to see a palette); the active theme carries the same visual state the menubar's checkbox shows. */}
                     {themeList.filter((theme) => theme.Dark === (family === "dark")).map((theme) => (
-                      <DropdownMenuItem key={theme.Id} onMouseEnter={() => PreviewThemeHover(theme)} onFocus={() => PreviewThemeHover(theme)} onSelect={() => ide.UpdateSettings({ themeId: theme.Id })} aria-checked={ide.settings.themeId === theme.Id} className={`gap-2 ${ide.settings.themeId === theme.Id ? "font-semibold text-[var(--primary)]" : ""}`}>
+                      <DropdownMenuCheckboxItem key={theme.Id} checked={ide.settings.themeId === theme.Id} onMouseEnter={() => PreviewThemeHover(theme)} onFocus={() => PreviewThemeHover(theme)} onSelect={() => ide.UpdateSettings({ themeId: theme.Id })} className={`gap-2 ${ide.settings.themeId === theme.Id ? "font-semibold text-[var(--primary)]" : ""}`}>
                         {theme.Dark ? <Moon className="size-3.5 shrink-0" /> : <Sun className="size-3.5 shrink-0" />}
                         <span className="flex-1 truncate">{theme.Label}</span>
                         <span className="size-3 shrink-0 rounded-full border" style={{ background: theme.Primary }} aria-hidden="true" />
-                      </DropdownMenuItem>
+                      </DropdownMenuCheckboxItem>
  ))}
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>

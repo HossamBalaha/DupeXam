@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-Every menu, group and item of the eight-menu menubar — File, Edit, Selection, View, Tools, Organize, Window, Help — itemized in order with each item's action and shortcut, including the Selection menu's 21 strategies in their seven category submenus and the Edit menu's eight-format Export results submenu. Beyond the menubar it documents the right quick-actions strip, the sources sidebar, the two-tab output panel, the twelve status-footer chips, the app-owned workspace context menu, and the twelve command-palette groups from Navigate to Themes. The right-click layer contrasts the desktop and plain-browser behaviors of Open file… and Open containing folder…, and the mid-scan lock explains which items disable while a scan runs.
+Every menu, group and item of the eight-menu menubar — File, Edit, Selection, View, Tools, Organize, Window, Help — itemized in order with each item's action and shortcut, including the Selection menu's 21 strategies in their seven category submenus and the Edit menu's eight-format Export results submenu. Beyond the menubar it documents the right quick-actions strip, the sources sidebar, the two-tab output panel, the thirteen status-footer chips, the app-owned workspace context menu, and the twelve command-palette groups from Navigate to Themes. The right-click layer contrasts the desktop and plain-browser behaviors of Open file… and Open containing folder…, and the mid-scan lock explains which items disable while a scan runs.
 ```
 
 {guilabel} Every menu and menu item, in order — plus the right quick-actions strip, the sources sidebar, the output panel, the status footer, the workspace context menu, and the command palette groups.
@@ -13,8 +13,8 @@ flowchart LR
   MB --> E[Edit<br/>selection · pattern · copy]
   MB --> S[Selection<br/>the 21 strategies<br/>in seven categories]
   MB --> V[View<br/>tabs · panels · themes]
-  MB --> O[Organize<br/>the Smart Organizer · cluster preview ·<br/>rule builder · undo]
   MB --> T[Tools<br/>the modals: strategies · recovery ·<br/>operations · log · wasted]
+  MB --> O[Organize<br/>the Smart Organizer · cluster preview ·<br/>rule builder · undo]
   MB --> W[Window<br/>layout resets · zoom]
   MB --> H[Help<br/>tour · wizard · docs · repo]
   style MB fill:#059669,color:#fff
@@ -156,7 +156,7 @@ Two tabs — **Log** (the ring-buffer logger output with level floors, autoscrol
 
 ## The status footer
 
-Chips, left to right: the **scan phase** (with per-stage detail on hover), **files enumerated**, **duplicate groups**, **reclaimable bytes**, **selected members** and **keeper members**, the **scan rate** (bytes and files/s while scanning), the **hash worker count**, the **root count**, the **File System Access API availability** (success tone in Chromium, warning elsewhere), and the **app version**.
+Chips, left to right: the **scan phase** (with per-stage detail on hover), **files enumerated** (the kept count — the "Filtered by criteria" row on the scan card names how many the walker saw and the criteria rejected), **duplicate groups**, **reclaimable bytes**, **selected members** and **keeper members**, the **scan rate** (bytes and files/s while scanning), the **GPU accelerator** (the label it engaged with — a GPU lane hashing quick checksums; absent on the plain-browser path), the **hash worker count**, the **root count**, the **File System Access API availability** (success tone in Chromium, warning elsewhere), and the **app version**.
 
 ## The workspace context menu
 
@@ -175,7 +175,7 @@ Chips, left to right: the **scan phase** (with per-stage detail on hover), **fil
 | App | Open settings · Show keyboard shortcuts · About DupeXam · Toggle light / dark mode. |
 | Help | Run the app wizard · Show the guided tour · Rehearse safely with the test corpus · Open the documentation · View the GitHub repository. |
 | Selection | Select all but the keepers (the active strategy) · Invert selection · Clear selection · Select copy-ish names · Undo the last selection change · Reset the results filter. The first four dim with the 🔒 glyph while a scan runs. |
-| Data | Clear the clipboard history · Export the operation history as CSV · Save the operation history as a standalone HTML report · Export the SQLite snapshot · Export the signed audit export · Save a session snapshot · Load a session snapshot. |
+| Data | Clear the clipboard history · Export the operation history as CSV · Export the findings as the standalone HTML report · Export the scan metadata as SQLite (SQL + container) · Export the signed audit export · Save a session snapshot · Load a session snapshot. |
 | Scan presets | Run saved scan “…” — one dynamic entry per saved scan preset. Dimmed with the 🔒 glyph while a scan runs (a preset rewrites the criteria and starts a scan). |
 | Strategies | Strategy: … — one entry per registry strategy (21). Dimmed with the 🔒 glyph while a scan runs. |
 | Organize | Open the Smart Organizer tab · Open the cluster preview · Open the visual rule builder · Undo the last organization |

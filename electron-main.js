@@ -408,14 +408,19 @@ function IsAllowedSender(event) {
 /* ── THE NATIVE-BRIDGE RATE LIMITER — the move/delete/trash bridges answer a
  * bounded call budget (MAX_NATIVE_CALLS_PER_SECOND, sliding window): a runaway
  * UI loop, a duplicated gesture storm or a scripting mistake can otherwise
- * hammer the OS file system with hundreds of back-to-back rename/unlink calls
+ * hammer the OS file system with thousands of back-to-back rename/unlink calls
  * per second — melting sync clients and confusing antivirus watchers. The
- * limiter applies ONLY to the mutating channels (move-file, delete-file,
- * trash-file); reads and stat probes stay unthrottled. An over-budget call
- * answers the SAME typed refusal shape the bridges already return ({Ok:false,
- * Reason:"rate limited"}) so the executor settles it as a named failure, never
- * a hang. The window holds [timestampMs] entries and sweeps lazily — no timers. */
-const MAX_NATIVE_CALLS_PER_SECOND = 64;
+ * budget sits ABOVE every legitimate bulk operation by design (a 100,000-file
+ * organize move runs at the disk's own pace, never above it) while still
+ * capping a true runaway loop; the renderer's native loops additionally RETRY
+ * one rate-limited call after the 1-second window closes, so an incidental
+ * burst no longer fails files permanently. The limiter applies ONLY to the
+ * mutating channels (move-file, delete-file, trash-file); reads and stat
+ * probes stay unthrottled. An over-budget call answers the SAME typed refusal
+ * shape the bridges already return ({Ok:false, Reason:"rate limited"}) so the
+ * executor settles it as a named failure with a retry, never a hang. The
+ * window holds [timestampMs] entries and sweeps lazily — no timers. */
+const MAX_NATIVE_CALLS_PER_SECOND = 1000;
 const nativeCallTimestamps = [];
 function NativeBridgeRateLimited() {
   const now = Date.now();
@@ -433,30 +438,34 @@ function NativeBridgeRateLimited() {
 /* ── THE OS-TRASH BRIDGE — the renderer calls window.dupexamDesktop.trashFile(path)
  * through the preload's contextBridge; the main process routes it to the platform
  * trash (Finder/Explorer/Trash). The browser app without the bridge falls back to
- * the .dupexam-trash folder inside a granted root. */
+ * the .dupexam-trash folder inside a granted root. The answer is the SAME typed
+ * shape every mutating bridge carries ({Ok, Reason}) — the old bare `false`
+ * rendered as a fixed, misleading "the disk location could not be resolved"
+ * line in the executor no matter what actually refused (a rate limit, a locked
+ * file, a vanished path all read identically). */
 ipcMain.handle("dupexam:trash-file", async (event, rawPath) => {
   // The normalized path (the renderer joins OS paths with "/"; Node normalize folds the mixed separators into the platform form).
   const path = typeof rawPath === "string" && rawPath.length > 0 ? PathModule.normalize(rawPath) : rawPath;
   // The sender gate (only the EXACT local app origin may call the bridge — see IsAllowedSender above).
   if (!IsAllowedSender(event)) {
     console.warn("[DupeXam] the OS trash bridge rejected a foreign sender:", event.senderFrame ? event.senderFrame.url : "");
-    return false;
+    return { Ok: false, Reason: "the OS trash bridge rejected the call (a foreign sender)" };
   }
   // The path gate (an absolute, real file path only — no empty string, no URL, no traversal games).
   if (typeof path !== "string" || path.length === 0 || PathModule.isAbsolute(path) === false) {
     console.warn("[DupeXam] the OS trash bridge rejected a non-absolute path.");
-    return false;
+    return { Ok: false, Reason: "the OS trash needs an existing absolute path" };
   }
   // The rate-limit gate (the mutating channels carry the bounded call budget).
   if (NativeBridgeRateLimited()) {
-    return false;
+    return { Ok: false, Reason: "rate limited — too many native file operations per second; slow down or batch smaller" };
   }
   try {
     await shell.trashItem(path);
-    return true;
+    return { Ok: true, Reason: "" };
   } catch (error) {
     console.warn("[DupeXam] the OS trash rejected the file:", error && error.message);
-    return false;
+    return { Ok: false, Reason: `the OS trash rejected the file (${(error && error.message) || "the platform trash refused the item"})` };
   }
 });
 

@@ -26,6 +26,10 @@ flowchart TD
 
 Every disposition inspects the source before touching it (the inspection accepts the scan's quick-hash algorithm — any of the eight in the registry): trash and delete skip a file that changed since the scan with a named reason, while a MOVE re-verifies at move time and moves the file's CURRENT bytes — the manifest entry carries the fresh size and a fresh SHA-256, and the toast names the "moved with fresh bytes" board. A vanished file (a stale row) is skipped everywhere and prunes from the results (the old note said "both quick-hash algorithms, so an xxHash64 scan disposes exactly like a SHA-256 scan). Move reports each file's own failure reason; the per-operation audit record is failure-isolated (a full IndexedDB never flips a successful move into an error path).
 
+### Retrying the not-done rows
+
+A settled move, trash or delete that ended with failures (or deliberate conflict skips) leaves exactly those **not-done rows selected** in the results table, and its completion toast carries a **Retry the N not-done files** action — one click re-runs the SAME disposition (the same destination, structure mode, conflict policy, trash root or secure flag) over exactly the pinned row set, so a mid-session selection change can never redirect a destructive retry. Rows that left the results between the run and the retry (restored, re-organized, pruned) are skipped by name and reported in the retry's own note; when none survive, the retry refuses with the reason instead of disposing whatever is currently selected. The desktop build additionally paces every native mutation through a single-paced retry: a rate-limited call waits out the limiter's one-second window and tries once more, so an over-budget second can no longer fail hundreds of files permanently.
+
 | | Move | Trash | Delete |
 | --- | --- | --- | --- |
 | Recoverability | Recoverable — the `OP-….recovery` manifest restores every file byte for byte. | Not recoverable — no recovery file is produced. | Not recoverable — the files skip every trash. |

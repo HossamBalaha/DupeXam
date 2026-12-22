@@ -471,8 +471,8 @@ interface DesktopBridge {
   isDesktop: boolean;
   /** Resolve a renderer File to its absolute OS path ("" when it has none). */
   resolveOsPath(file: File): string;
-  /** Move one absolute path to the OS trash. */
-  trashFile(path: string): Promise<boolean>;
+  /** Move one absolute path to the OS trash ({Ok, Reason} — the typed refusal carries the actual cause: a rate limit, a locked file, a vanished path; the old bare `false` rendered as one fixed misleading line). */
+  trashFile(path: string): Promise<{ Ok: boolean; Reason?: string }>;
   /** Reveal one absolute path in the OS file manager with the entry preselected. */
   showInFolder(path: string): Promise<boolean>;
   /** Open one absolute path with the OS default application (an empty string or an error message returns from the shell). */

@@ -200,7 +200,7 @@ The tree above annotated every file; this table answers the reverse question —
 | The results surfaces | `src/components/dupexam/results-view.tsx` | Table, cards, gallery + the group-detail preview |
 | The organizer surfaces | `src/components/dupexam/organizer-dialog.tsx` | The two tabs, the cluster preview, the drawer, the tile menu |
 | The desktop shell | `electron-main.js` + `preload.js` | Single instance, tray, updater, IPC bridge |
-| The tests | `tests/*.test.ts` (34 suites) | Vitest; run with `bun run test` |
+| The tests | `tests/*.test.ts` (37 suites) | Vitest; run with `bun run test` |
 
 ## Conventions
 

@@ -182,6 +182,9 @@ export function FilteredGroups(files: FileRecord[], groups: DuplicateGroup[], fi
 /** The export format ids. */
 export type ExportFormat = "csv" | "json" | "html" | "markdown" | "sql" | "tsv" | "xml" | "log";
 
+/** The export format registry (ONE source — the menubar, the results toolbar and the remembered-format check once each carried their own hand-typed copy of the same eight-entry list). */
+export const EXPORT_FORMATS: ExportFormat[] = ["csv", "json", "html", "markdown", "sql", "tsv", "xml", "log"];
+
 /** The metadata header lines (the version + the criteria stamp — one contract across every serialization). */
 function MetaLines(meta?: ExportMeta): string[] {
   const lines = [`# DupeXam ${APP_VERSION}`];

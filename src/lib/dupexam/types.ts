@@ -135,6 +135,8 @@ export interface ScanState {
   Cancelled: boolean;
   /** The files enumerated so far. */
   FilesSeen: number;
+  /** The files the criteria filtered out during the walk (hidden, zero-byte, size, extension, include/exclude — the kept-vs-staged difference the root chips otherwise hide; 0 when no filter rejected anything). */
+  FilesFiltered: number;
   /** The bytes enumerated so far. */
   BytesSeen: number;
   /** The enumeration rate in files/second. */

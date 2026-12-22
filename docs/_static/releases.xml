@@ -7,16 +7,15 @@
     <title>DupeXam 0.3.0</title>
     <link>https://dupexam.readthedocs.io/en/latest/changelog/0.3.0.html</link>
     <guid isPermaLink="true">https://dupexam.readthedocs.io/en/latest/changelog/0.3.0.html</guid>
-    <pubDate>Mon, 21 Dec 2026 00:00:00 +0000</pubDate>
+    <pubDate>Wed, 23 Dec 2026 00:00:00 +0000</pubDate>
     <description>Compliance, accessibility, and reliability release: a third-party measurement consent gate, the skip-link and reduced-motion accessibility work, missing-file guards across every disposition surface, and a documentation set rewritten against the code.
 
 ### Added
 
-- **ZIP64 archive support** — the in-house ZIP writer arms the ZIP64 tier automatically when any count, member size or offset crosses the classic limits (65,535 entries, 4 GiB): the EOCD64 record + locator, the per-entry ZIP64 extra fields, and the 64-bit counts/sizes. Small exports stay byte-identical with the classic layout. The export path audits the tier and its budget note; a Python `zipfile` round-trip test gates the layout (the test&#x27;s extractor validates every member).
-- **Incremental scan resumption** — the quick and full stages persist the EXACT progress cursor to IndexedDB every few seconds (`quick@N`, `full@N` checkpoints): an interrupted scan (crash, reload, force-quit) resumes from the persisted stage offset instead of restarting the stage, and the resume banner names the interrupted stage and the settled item count.
-- **The ambiguous-header heuristic** — the magic dictionary grew to 58 signatures (plus 19 ZIP child labels) (DjVu, the font formats, WOFF, LZ4, Brotli, JPEG XL, RTF, EMF, VHD, registry hives, …), and headers that match NO signature get a deterministic fixed-feature classification (text / UTF-16 text / structured binary / high entropy) surfaced as a hint in the organizer&#x27;s plan notes — never a fabricated cluster label.
-- **The perceptual-bias slider** — Settings ▸ Scan: the similar-matching blend&#x27;s perceptual (dHash) share is user-adjustable 0-100; the blend renormalizes to the same 0-100 scale, and a text corpus keeps a metadata floor so the matcher never collapses to pixels alone.
-- **Three media organizer techniques** — Visual Similarity (the perceptual dHash grid over the thumbnail the fingerprint lane already decodes), Audio Fingerprints (the spectral banding over the head samp</description>
+- **The disposition retry action** — a settled move, trash or delete that ended with failures (or deliberate conflict skips) leaves exactly those not-done rows selected, and its completion toast carries a &quot;Retry the N not-done files&quot; action: one click re-runs the SAME disposition (destination, structure mode, conflict policy, trash root, secure flag) over the pinned row set, so a mid-session selection change can never redirect a destructive retry. Rows that left the results between the run and the retry are skipped by name; when none survive, the retry refuses with the reason instead of disposing whatever is currently selected.
+- **The filtered-by-criteria counter** — the scan card&#x27;s Enumerated-files panel, the live walk line and the clean-scan summary now name how many files the walker SAW but the criteria rejected (hidden dot-files and folders, zero-byte files, size bounds, the extension allow-list, the exclude patterns): a tree that stages 69,828 files and keeps 69,500 shows &quot;328 filtered by the criteria&quot; beside the kept count, so the difference between the root chips&#x27; staged figure and the scan&#x27;s kept figure never reads as lost files again.
+- **The download hub&#x27;s live release re-check** — the source line&#x27;s refresh icon is now a REAL inline button: a click asks GitHub&#x27;s latest-release API from the visitor&#x27;s browser and prints the answer beside the line (the newest version with its date, the confirmation that this page already serves the latest, or the honest rate-limited/offline note). The icon also sits INLINE with the sentence — the old flex layout stranded it alone on its own line and looked like a control that did nothing when clicked.
+- **The settings&#x27; loopback webhook row** — the Data tab&#x27;s Integrat</description>
   </item>
   <item>
     <title>DupeXam 0.2.0</title>

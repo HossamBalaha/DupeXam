@@ -14,7 +14,7 @@ import { FormatBytes, ClipboardRing, MakePresetId, DownloadText, DownloadBinary,
 import { BuildSignedAudit } from "@/lib/dupexam/compliance";
 import { BuildHtmlReport, BuildSqliteExport } from "@/lib/dupexam/reporting";
 import { Scanner } from "@/lib/dupexam/scanner";
-import { LAYOUT_KEYS, WIZARD_DONE_KEY } from "@/lib/dupexam/config";
+import { LAYOUT_KEYS, WIZARD_DONE_KEY, APP_NAME, APP_VERSION } from "@/lib/dupexam/config";
 import { GetModalApi } from "@/components/dupexam/dialog-host";
 import { PruneDisposedRecords, RerunWithCriteria } from "./ide-mutations";
 import { SnapshotInputRootForSession, LoadSessionRootNames, LoadSessionRoot, DropSessionRoot, SavePresets, PlayChime, Speak, PreviewStrategy, IsFilterOnlyDiff, ClearCheckpoint, type StrategyPreview } from "./ide-scan";
@@ -140,6 +140,25 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
       return false;
     }
     return true;
+  };
+
+  // The remembered not-done disposition (the retry contract): after a settled move/trash/delete, the rows the disposition did NOT take (failures + conflict skips) STAY SELECTED in the results — this snapshot pins exactly those paths so the completion toast's Retry action re-runs the SAME disposition over the SAME rows even if the user changes the selection before clicking it. A clean run (0 failed) clears it.
+  let lastFailedDisposition: { Kind: "move" | "trash" | "delete"; Destination: FileSystemDirectoryHandle | { NativePath: string; NativeName: string } | null; StructureMode: "preserve" | "flatten"; ConflictPolicy: "suffix" | "skip" | "overwrite"; TrashRoot: FileSystemDirectoryHandle | null; Secure: boolean; NotDonePaths: string[] } | null = null;
+
+  /** Snapshot the not-done rows of a settled disposition and build the toast's Retry action (call AFTER the prune write — the still-selected rows are then exactly the failures and the deliberate skips). A zero-failure run clears the memory and returns no action. */
+  const RememberFailedDisposition = (kind: "move" | "trash" | "delete", params: { Destination?: FileSystemDirectoryHandle | { NativePath: string; NativeName: string } | null; StructureMode?: "preserve" | "flatten"; ConflictPolicy?: "suffix" | "skip" | "overwrite"; TrashRoot?: FileSystemDirectoryHandle | null; Secure?: boolean }, failedCount: number): Toast["Action"] | undefined => {
+    if (failedCount <= 0) {
+      lastFailedDisposition = null;
+      return undefined;
+    }
+    const state = read();
+    const notDonePaths = state.files.filter((_, idx) => state.selected.has(idx)).map((file) => file.Path);
+    if (notDonePaths.length === 0) {
+      lastFailedDisposition = null;
+      return undefined;
+    }
+    lastFailedDisposition = { Kind: kind, Destination: params.Destination ?? null, StructureMode: params.StructureMode ?? "preserve", ConflictPolicy: params.ConflictPolicy ?? "suffix", TrashRoot: params.TrashRoot ?? null, Secure: params.Secure === true, NotDonePaths: notDonePaths };
+    return { Label: `Retry the ${notDonePaths.length.toLocaleString()} not-done file${notDonePaths.length === 1 ? "" : "s"}`, Run: () => { actions.RetryFailedDisposition(); } };
   };
 
   // The named actions map (a method can re-enter through this binding — `this` inside a method breaks the moment a consumer destructures the map, which the provider's spread invites).
@@ -271,7 +290,7 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
           groupDetail: null,
           suggestedStrategy: null,
           rangeAnchor: null,
-          scan: { ...prev.scan, Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, BytesSeen: 0, Rate: 0, StartedAt: 0 },
+          scan: { ...prev.scan, Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, FilesFiltered: 0, BytesSeen: 0, Rate: 0, StartedAt: 0 },
           // The scan-completed markers clear with the results — the Results tab otherwise rendered the false "No duplicates found among 0 scanned files" card right after a deliberate clear, instead of the workspace welcome.
           lastScanCriteria: null,
           resultsVersion: null,
@@ -362,7 +381,7 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
       }
       const outcome = RerunWithCriteria(state, state.criteria);
       // The re-run consumes the criteria change: lastScanCriteria adopts the NEW criteria and the diff flag disarms (the old write left the stale baseline behind, so the sidebar's "Re-run changed filters" affordance stayed armed advertising a diff that no longer existed).
-      write((prev) => ({ ...prev, files: [...outcome.Files], groups: outcome.Groups, selected: new Set(), keepers: new Set(), expanded: new Set(), pinned: new Set(), undoStack: [], groupDetail: null, suggestedStrategy: null, scan: { ...prev.scan, Phase: "done", FilesSeen: outcome.Files.length, BytesSeen: outcome.Files.reduce((acc, f) => acc + f.Size, 0) }, progress: null, tab: "results", lastScanCriteria: state.criteria, filterOnlyDiff: false }));
+      write((prev) => ({ ...prev, files: [...outcome.Files], groups: outcome.Groups, selected: new Set(), keepers: new Set(), expanded: new Set(), pinned: new Set(), undoStack: [], groupDetail: null, suggestedStrategy: null, scan: { ...prev.scan, Phase: "done", FilesSeen: outcome.Files.length, FilesFiltered: 0, BytesSeen: outcome.Files.reduce((acc, f) => acc + f.Size, 0) }, progress: null, tab: "results", lastScanCriteria: state.criteria, filterOnlyDiff: false }));
       toast(`Re-ran the changed filter criteria over the hashed tree: ${outcome.Groups.length.toLocaleString()} groups (no re-hash).`, "success", "Re-run complete");
       Logger.Info("Filter-only re-run complete", `${outcome.Groups.length} groups without re-hashing`);
     },
@@ -389,7 +408,7 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
       // The true-resume park: the next Scan hashes the loaded tree directly (no re-enumeration walk).
       deps.ParkCheckpointFiles([...checkpoint.Files]);
       // The idle phase (NOT "quick" — a scanning phase here locked the Scan button through the IsScanning guard and stranded the IDE in a phantom running scan that only a reload cleared; the files are LOADED, the hashing stages start on the next explicit Scan).
-      write((prev) => ({ ...prev, files: [...checkpoint.Files], groups: [], selected: new Set(), keepers: new Set(), expanded: new Set(), pinned: new Set(), undoStack: [], groupDetail: null, suggestedStrategy: null, scan: { Phase: "idle", Paused: false, Cancelled: false, FilesSeen: checkpoint.Files.length, BytesSeen: checkpoint.Files.reduce((acc, f) => acc + f.Size, 0), Rate: 0, StartedAt: 0, Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: 0 }, progress: { Label: "Resumed from the checkpoint", Ratio: 0.05, Detail: `${checkpoint.Files.length.toLocaleString()} files reloaded — continue with the hashing stages` }, tab: "scan", scanLocked: false }));
+      write((prev) => ({ ...prev, files: [...checkpoint.Files], groups: [], selected: new Set(), keepers: new Set(), expanded: new Set(), pinned: new Set(), undoStack: [], groupDetail: null, suggestedStrategy: null, scan: { Phase: "idle", Paused: false, Cancelled: false, FilesSeen: checkpoint.Files.length, FilesFiltered: 0, BytesSeen: checkpoint.Files.reduce((acc, f) => acc + f.Size, 0), Rate: 0, StartedAt: 0, Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: 0 }, progress: { Label: "Resumed from the checkpoint", Ratio: 0.05, Detail: `${checkpoint.Files.length.toLocaleString()} files reloaded — continue with the hashing stages` }, tab: "scan", scanLocked: false }));
       toast(`Checkpoint loaded: ${checkpoint.Files.length.toLocaleString()} enumerated files. Press Scan to run the hashing stages over them (the roots carry the bytes).`, "success", "Checkpoint resumed");
       Logger.Info("Scan checkpoint resumed", `${checkpoint.Files.length} files`);
     },
@@ -976,21 +995,23 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
         if (outcome.Reason) {
           toast(outcome.Reason, "danger", "Move refused");
         } else {
-        // The changed-source note: those files MOVED — their current bytes landed, with a fresh size + SHA-256 in the manifest (never a silent mismatch).
-        const freshBytesNote = (outcome.MovedChanged ?? 0) > 0 ? ` — ${(outcome.MovedChanged ?? 0).toLocaleString()} moved with fresh bytes (changed since the scan, re-verified at move time)` : "";
-        const skipNote = outcome.Skipped > 0 ? `, ${outcome.Skipped.toLocaleString()} skipped${SkipReasonLine(outcome.SkipReasons, outcome.Skipped)}` : "";
-        if (!outcome.ManifestOk) {
-          toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed), but the recovery manifest could NOT be written into “${nativeDestination.NativeName}” (permission) — the per-file log lines are the only record of this move.`, "warning", "Manifest write failed");
-        } else {
-          toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed)${freshBytesNote}${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery manifest ${outcome.OpId}.recovery written into “${nativeDestination.NativeName}” (the folders are remembered in it).`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Move complete");
-        }
-        }
         write((prev) => {
           // The moved files AND the vanished-source skips leave the results (a vanished row can never be moved again — leaving it selected invites the repeat-click loop where every retry reports "0 moved, N skipped").
           const patch = PruneDisposedRecords(prev, new Set([...outcome.SucceededPaths, ...(outcome.VanishedPaths ?? [])]));
           // A settled native move changed the tree — the epoch bumps with the prune (the organizer session and any later results compare against it). A vanished-only board ALSO bumps it: the tree changed under the results (an earlier disposition took the files), the banner is the honest answer.
           return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) };
         });
+        // The retry snapshot lands AFTER the prune write (the still-selected rows are then exactly the not-done ones) and arms the toast's Retry action with the same destination, structure and policy.
+        const retryAction = RememberFailedDisposition("move", { Destination: nativeDestination, StructureMode: structureMode, ConflictPolicy: conflictPolicy }, outcome.Failed);
+        // The changed-source note: those files MOVED — their current bytes landed, with a fresh size + SHA-256 in the manifest (never a silent mismatch).
+        const freshBytesNote = (outcome.MovedChanged ?? 0) > 0 ? ` — ${(outcome.MovedChanged ?? 0).toLocaleString()} moved with fresh bytes (changed since the scan, re-verified at move time)` : "";
+        const skipNote = outcome.Skipped > 0 ? `, ${outcome.Skipped.toLocaleString()} skipped${SkipReasonLine(outcome.SkipReasons, outcome.Skipped)}` : "";
+        if (!outcome.ManifestOk) {
+          toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed), but the recovery manifest could NOT be written into “${nativeDestination.NativeName}” (permission) — the per-file log lines are the only record of this move.`, "warning", "Manifest write failed", retryAction);
+        } else {
+          toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed)${freshBytesNote}${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery manifest ${outcome.OpId}.recovery written into “${nativeDestination.NativeName}” (the folders are remembered in it). The not-done rows stay selected — the retry button re-runs them.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Move complete", retryAction);
+        }
+        }
         await deps.ScanLifecycle.RefreshOperations();
         write((prev) => ({ ...prev, wizard: null }));
         return;
@@ -1024,19 +1045,21 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
         write((prev) => ({ ...prev, wizard: null }));
         return;
       }
-      // The skip line (the same honest counts the native toast carries, with the reason breakdown) + the changed-source note (those files MOVED their current bytes).
-      const freshBytesNote = (outcome.MovedChanged ?? 0) > 0 ? ` — ${(outcome.MovedChanged ?? 0).toLocaleString()} moved with fresh bytes (changed since the scan, re-verified at move time)` : "";
-      const skipNote = outcome.Skipped > 0 ? `, ${outcome.Skipped.toLocaleString()} skipped${SkipReasonLine(outcome.SkipReasons, outcome.Skipped)}` : "";
-      if (!outcome.ManifestOk) {
-        toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed), but the recovery manifest could NOT be written into “${handleDestination.name}” (quota or permission) — the per-file log lines are the only record of this move.`, "warning", "Manifest write failed");
-      } else {
-        toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed)${freshBytesNote}${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery manifest ${outcome.OpId}.recovery written into “${handleDestination.name}”.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Move complete");
-      }
-      // The results refresh: the moved files AND the vanished-source skips leave the table (a stale row can never move again), the groups re-splice, the wasted totals recompute — and a settled move (or a vanished-only board) bumps the tree epoch (the organizer session compares against it).
+      // The results refresh FIRST (the moved files AND the vanished-source skips leave the table — a stale row can never move again), the groups re-splice, the wasted totals recompute — and a settled move (or a vanished-only board) bumps the tree epoch (the organizer session compares against it).
       write((prev) => {
         const patch = PruneDisposedRecords(prev, new Set([...outcome.SucceededPaths, ...(outcome.VanishedPaths ?? [])]));
         return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) };
       });
+      // The retry snapshot (the still-selected rows are exactly the not-done ones — the toast's Retry re-runs them with the same destination, structure and policy).
+      const retryAction = RememberFailedDisposition("move", { Destination: handleDestination, StructureMode: structureMode, ConflictPolicy: conflictPolicy }, outcome.Failed);
+      // The skip line (the same honest counts the native toast carries, with the reason breakdown) + the changed-source note (those files MOVED their current bytes).
+      const freshBytesNote = (outcome.MovedChanged ?? 0) > 0 ? ` — ${(outcome.MovedChanged ?? 0).toLocaleString()} moved with fresh bytes (changed since the scan, re-verified at move time)` : "";
+      const skipNote = outcome.Skipped > 0 ? `, ${outcome.Skipped.toLocaleString()} skipped${SkipReasonLine(outcome.SkipReasons, outcome.Skipped)}` : "";
+      if (!outcome.ManifestOk) {
+        toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed), but the recovery manifest could NOT be written into “${handleDestination.name}” (quota or permission) — the per-file log lines are the only record of this move.`, "warning", "Manifest write failed", retryAction);
+      } else {
+        toast(`Moved ${outcome.Succeeded.toLocaleString()} files${skipNote} (${outcome.Failed.toLocaleString()} failed)${freshBytesNote}${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery manifest ${outcome.OpId}.recovery written into “${handleDestination.name}”. The not-done rows stay selected — the retry button re-runs them.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Move complete", retryAction);
+      }
       await deps.ScanLifecycle.RefreshOperations();
       write((prev) => ({ ...prev, wizard: null }));
     },
@@ -1066,12 +1089,14 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
         toast(`The dry run rendered ${lines.length.toLocaleString()} trash destinations — nothing was moved.`, "info", "Dry run complete");
         return;
       }
-      toast(`Trashed ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery is NOT possible from trash.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Trash complete");
-      // The results refresh: the trashed files leave the table — and a settled trash bumps the tree epoch. The vanished rows prune TOO (the executor's own contract: a vanished source is a stale row an earlier disposition already took — leaving it selectable re-disposes a dead path on every retry).
+      // The results refresh FIRST: the trashed files leave the table — and a settled trash bumps the tree epoch. The vanished rows prune TOO (the executor's own contract: a vanished source is a stale row an earlier disposition already took — leaving it selectable re-disposes a dead path on every retry).
       write((prev) => {
         const patch = PruneDisposedRecords(prev, new Set([...outcome.SucceededPaths, ...(outcome.VanishedPaths ?? [])]));
         return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) };
       });
+      // The retry snapshot (the still-selected rows are exactly the not-done ones — the toast's Retry re-runs them over the same trash destination).
+      const retryAction = RememberFailedDisposition("trash", { TrashRoot: trashRoot }, outcome.Failed);
+      toast(`Trashed ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed${outcome.Skipped > 0 ? `, ${outcome.Skipped.toLocaleString()} skipped` : ""})${outcome.Cancelled ? " — CANCELLED partway" : ""} — recovery is NOT possible from trash. The not-done rows stay selected — the retry button re-runs them.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Trash complete", retryAction);
       await deps.ScanLifecycle.RefreshOperations();
       write((prev) => ({ ...prev, wizard: null }));
     },
@@ -1093,14 +1118,55 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
         toast(`The dry run rendered ${lines.length.toLocaleString()} permanent removals — nothing was deleted.`, "info", "Dry run complete");
         return;
       }
-      toast(`Deleted ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — permanent, no recovery.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Delete complete");
-      // The results refresh: the deleted files leave the table — and a settled delete bumps the tree epoch. The vanished rows prune TOO (the same stale-row contract the move and trash carry).
+      // The results refresh FIRST: the deleted files leave the table — and a settled delete bumps the tree epoch. The vanished rows prune TOO (the same stale-row contract the move and trash carry).
       write((prev) => {
         const patch = PruneDisposedRecords(prev, new Set([...outcome.SucceededPaths, ...(outcome.VanishedPaths ?? [])]));
         return patch ? { ...prev, ...patch, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) } : { ...prev, treeVersion: prev.treeVersion + ((outcome.Succeeded > 0 || (outcome.VanishedPaths?.length ?? 0) > 0) ? 1 : 0) };
       });
+      // The retry snapshot (the still-selected rows are exactly the not-done ones — the toast's Retry re-runs the delete, with the secure flag preserved).
+      const retryAction = RememberFailedDisposition("delete", { Secure: options?.Secure === true }, outcome.Failed);
+      toast(`Deleted ${outcome.Succeeded.toLocaleString()} files (${outcome.Failed.toLocaleString()} failed)${outcome.Cancelled ? " — CANCELLED partway" : ""} — permanent, no recovery. The not-done rows stay selected — the retry button re-runs them.`, outcome.Failed || outcome.Cancelled ? "warning" : "success", "Delete complete", retryAction);
       await deps.ScanLifecycle.RefreshOperations();
       write((prev) => ({ ...prev, wizard: null }));
+    },
+    RetryFailedDisposition() {
+      // The remembered disposition's snapshot (a clean run clears it — there is nothing to retry after a zero-failure disposition).
+      const remembered = lastFailedDisposition;
+      if (!remembered) {
+        toast("No failed disposition to retry — run a move, trash or delete first (a clean one leaves nothing to retry).", "info", "Nothing to retry");
+        return;
+      }
+      // The mid-scan guard (the same race every disposition carries — the retry is a disposition).
+      if (!guardScanIdle("retry")) {
+        return;
+      }
+      // The EXACT row set: only the remembered paths that still exist in the results (rows that left the table — restored, re-organized, pruned — can never be re-disposed through it). The selection is REWRITTEN to exactly this set so the retry never touches rows the user selected in the meantime.
+      const state = read();
+      const pathSet = new Set(remembered.NotDonePaths);
+      const liveIdx = new Set<number>();
+      state.files.forEach((file, idx) => {
+        if (pathSet.has(file.Path)) {
+          liveIdx.add(idx);
+        }
+      });
+      if (liveIdx.size === 0) {
+        lastFailedDisposition = null;
+        toast("None of the not-done rows are still in the results — the table changed under them (a restore, an organization or a rescan). Re-select what you want disposed and run it again.", "warning", "Nothing left to retry");
+        return;
+      }
+      // The selection rewrite + the dispatch (the destination handle, the structure, the policy, the trash root and the secure flag all ride the snapshot — the retry is the SAME disposition, not a fresh guess).
+      write((prev) => ({ ...prev, selected: liveIdx, keepers: new Set(), undoStack: [...prev.undoStack.slice(-9), { Selected: prev.selected, Keepers: prev.keepers }] }));
+      const missing = remembered.NotDonePaths.length - liveIdx.size;
+      toast(`Re-running the ${remembered.Kind} over ${liveIdx.size.toLocaleString()} not-done file${liveIdx.size === 1 ? "" : "s"}${missing > 0 ? ` (${missing.toLocaleString()} left the results and stay out)` : ""} — the same destination and options as before.`, "info", "Retrying the not-done");
+      if (remembered.Kind === "move") {
+        void actions.ExecuteMove(remembered.Destination as FileSystemDirectoryHandle | { NativePath: string; NativeName: string }, remembered.StructureMode, remembered.ConflictPolicy);
+        return;
+      }
+      if (remembered.Kind === "trash") {
+        void actions.ExecuteTrash(remembered.TrashRoot);
+        return;
+      }
+      void actions.ExecuteDelete({ Secure: remembered.Secure });
     },
     LoadRecoveryText(text) {
       // The recovery manifest load — the Restored flag is the primary lock (0 = restorable; 1 = finished forever), with the legacy RestoredAt timestamp honored for manifests written before the flag existed. A finished manifest loads LOCKED with the settle date named; a fresh one unlocks; a different file may legitimately restore again.
@@ -1235,8 +1301,10 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
       const { SqlText, SqliteBytes } = BuildSqliteExport({ Roots: state.roots, Files: state.files, Groups: state.groups, ScannedAt: Date.now(), ScannedBytes: state.scan.BytesSeen });
       const stamp = new Date().toISOString().slice(0, 10);
       DownloadText(`dupexam-export-${stamp}.sql`, SqlText, "application/sql");
-      DownloadBinary(`dupexam-export-${stamp}.sqlite`, SqliteBytes);
-      toast(`The SQL export landed as two files: the .sql (executes in any SQL client — the INSERTs carry every file, group and root) and the .sqlite container the DB Browser opens.`, "success", "SQLite export");
+      // The .sqlite container is the SECOND programmatic download in this flow — the browser's automatic-downloads gate can silently block it (a click() refusal does not throw), so the completion toast carries a Retry-the-.sqlite action chip (a fresh click carries fresh transient activation, the same retry-sidecar contract the ZIP exporter ships).
+      const retrySqlite = () => DownloadBinary(`dupexam-export-${stamp}.sqlite`, SqliteBytes);
+      retrySqlite();
+      toast(`The SQL export landed as two files: the .sql (executes in any SQL client — the INSERTs carry every file, group and root) and the .sqlite container the DB Browser opens.`, "success", "SQLite export", { Label: "Retry the .sqlite", Run: retrySqlite });
     },
     ExportSignedAudit() {
       // The cryptographically signed audit export (the operations history + a digest + an ECDSA signature any verifier checks offline).
@@ -1246,7 +1314,7 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
         return;
       }
       void (async () => {
-        const exported = await BuildSignedAudit({ Application: "DupeXam", Version: "0.3.0", ExportedFrom: "the operations history", Operations: operations });
+        const exported = await BuildSignedAudit({ Application: APP_NAME, Version: APP_VERSION, ExportedFrom: "the operations history", Operations: operations });
         DownloadText(`dupexam-audit-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(exported, null, 2), "application/json");
         toast(`The signed audit export landed — ${operations.length.toLocaleString()} operation records, the SHA-256 digest and the ECDSA P-256 signature (the public key rides inside; any verifier checks it offline).`, "success", "Signed audit exported");
       })();
@@ -1283,7 +1351,7 @@ function ManifestRestoreLocked(manifest: { Restored?: 0 | 1; RestoredAt?: number
             const selected = new Set((parsed.SelectedPaths ?? []).map((path) => pathToIdx.get(path)).filter((idx): idx is number => idx !== undefined));
             const keepers = new Set((parsed.KeeperPaths ?? []).map((path) => pathToIdx.get(path)).filter((idx): idx is number => idx !== undefined));
             const pinned = new Set((parsed.PinnedPaths ?? []).map((path) => pathToIdx.get(path)).filter((idx): idx is number => idx !== undefined));
-            write((prev) => ({ ...prev, files: parsed.Files as FileRecord[], groups: parsed.Groups as DuplicateGroup[], selected, keepers, pinned, scan: { ...prev.scan, Phase: "done", FilesSeen: (parsed.Files as FileRecord[]).length, BytesSeen: (parsed.Files as FileRecord[]).reduce((acc, file) => acc + file.Size, 0) }, tab: "results" }));
+            write((prev) => ({ ...prev, files: parsed.Files as FileRecord[], groups: parsed.Groups as DuplicateGroup[], selected, keepers, pinned, scan: { ...prev.scan, Phase: "done", FilesSeen: (parsed.Files as FileRecord[]).length, FilesFiltered: 0, BytesSeen: (parsed.Files as FileRecord[]).reduce((acc, file) => acc + file.Size, 0) }, tab: "results" }));
             toast(`The snapshot restored — ${(parsed.Files as FileRecord[]).length.toLocaleString()} files, ${(parsed.Groups as DuplicateGroup[]).length.toLocaleString()} groups, ${selected.size.toLocaleString()} selected. A review copy: dispositions stay disabled until you re-grant the roots (File ▸ Add root).`, "success", "Session snapshot loaded");
           } catch (error) {
             toast(`The snapshot file does not parse (${String((error as Error)?.message ?? error)}).`, "danger", "Snapshot refused");

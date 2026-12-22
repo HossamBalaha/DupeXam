@@ -80,7 +80,7 @@ describe("the scan-in-flight refusal guard and the recovery restored lock (Creat
   const MakeState = (patch: Record<string, unknown> = {}) => ({
     toasts: [],
     scanLocked: false,
-    scan: { Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, BytesSeen: 0, Rate: 0, StartedAt: 0, Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, StageStartedAt: 0 },
+    scan: { Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, FilesFiltered: 0, BytesSeen: 0, Rate: 0, StartedAt: 0, Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, StageStartedAt: 0 },
     settings: DefaultSettings(),
     roots: [],
     files: [],

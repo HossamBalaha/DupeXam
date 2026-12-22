@@ -28,7 +28,7 @@ flowchart TD
     M[A malicious .recovery file] -- rejected by --> VAL[Marker + format-version + SHA-256<br/>manifest checksum validation]
     ST[Stale permissions] -- surfaced by --> RP[The browser re-prompt,<br/>stored handles are re-queried, never assumed]
     X[XSS payloads] -- neutralized by --> ESC[EscapeHtml on every interpolation<br/>+ the CSP origin blocks]
-    DESK[The desktop shell] -- guarded by --> IPC[Origin-checked IPC, http(s)-gated<br/>openExternal, no external loads in-window]
+    DESK[The desktop shell] -- guarded by --> IPC["Origin-checked IPC, http(s)-gated<br/>openExternal, no external loads in-window"]
     style U fill:#059669,color:#fff
     style APP fill:#059669,color:#fff
 ```

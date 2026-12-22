@@ -1,4 +1,4 @@
-/** The hash worker factory + job contracts. The worker source is a REAL module (hash-worker.worker.ts) loaded through new Worker(new URL(…)) — TypeScript checks every line of it, and the digest cores live in worker-core.ts beside it. */
+/** The hash worker factory + job contracts. The worker source is a REAL module (hash-worker.worker.ts — TypeScript checks every line of it; the digest cores live in worker-core.ts beside it), served as ONE pre-built self-contained ES module under public/workers/ (scripts/build-workers.mjs builds it). */
 import type { QuickAlgo } from "./worker-core";
 
 /** The quick-hash algorithm choice (the re-export keeps the pipeline's import path). */
@@ -82,14 +82,14 @@ export function IsHashPing(message: HashWorkerMessage): message is HashPing {
 /** The worker's constant table — imported from worker-core (one source of truth with config.ts; the old string-parse parity shim is gone). */
 export { WORKER_CONSTANTS } from "./worker-core";
 
-/** Build the module worker from its real source file (Turbopack and webpack both resolve the new URL(…) form; the worker is type-checked like any other module). */
+/** Build the module worker from its static asset — ONE self-contained ES module under public/workers/, built by scripts/build-workers.mjs from the typed source. The bundler's `new Worker(new URL(...))` rewrite proved broken in the shipped build: it boots a CLASSIC worker that importScripts() the chunk files, whose registration runtime then walks a document.createElement path that does not exist inside a worker — every lane booted MUTE (zero answers, zero errors, proven live against the built app), the GPU handshake burned its 15 s timeout, the hash quick stage wedged for minutes, and only the watchdog-driven main-thread fallbacks rescued anything. The static asset is evaluated natively by the browser: no bundler rewrite, no chunk registration, no importScripts. The base path (GitHub Pages serves under /DupeXam/) rides the same env the asset links read. */
 export function CreateHashWorker(): Worker {
-  return new Worker(new URL("./hash-worker.worker.ts", import.meta.url), { type: "module" });
+  return new Worker(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/workers/hash.worker.js`, { type: "module" });
 }
 
-/** Build the GPU batch worker (the accelerator lane — SHA-256 quick checksums in batched GPU dispatches; the worker itself posts GpuReady first and falls back silently when no adapter exists). */
+/** Build the GPU batch worker (the accelerator lane — SHA-256 quick checksums in batched GPU dispatches; the worker itself posts GpuReady first and falls back silently when no adapter exists) — the static self-contained asset, same contract as CreateHashWorker. */
 export function CreateGpuWorker(): Worker {
-  return new Worker(new URL("./gpu-worker.worker.ts", import.meta.url), { type: "module" });
+  return new Worker(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/workers/gpu.worker.js`, { type: "module" });
 }
 
 /** The main-thread GPU availability probe (SSR-safe, no worker spun up): true when this browser exposes navigator.gpu at all — the worker's adapter probe makes the final call. */

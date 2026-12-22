@@ -1,7 +1,7 @@
 /** The organizer pool's failure-reason contract suite — a failure with no reason NEVER renders as an empty entry (the board joins reasons with " | " and a blank entry read as "the reads failed:  | ", two nothings separated by a bar); a lane that dies mid-job names its file; the silence watchdog retires a wedged lane class and transfers the queue to the inline fallback; and a cancelled run never counts its un-run jobs as failures. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrganizerPool } from "@/lib/dupexam/organizer-pool";
-import type { OrganizerJob, OrganizerResult } from "@/lib/dupexam/organizer.worker";
+import type { OrganizerJob, OrganizerResult } from "@/lib/dupexam/organizer-fingerprint";
 
 /** The fake-lane kit (the hash-pool suite's shape, adapted to the organizer's job/result contract). */
 const Kit = vi.hoisted(() => {

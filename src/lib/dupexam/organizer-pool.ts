@@ -1,8 +1,8 @@
 /** The organizer's worker pool: the auto-governed lanes (1-32) the fingerprint pass fans out over, sized by the SAME governance the scan pool uses (WorkerCountFor + MAX_WORKER_LANES from the pipeline module — one sizing rule for the whole app). The pool is fire-and-forget per analysis run: every lane spins up at run start, the jobs stream through, and the lanes retire at the end — no lane ever touches the UI thread, so a 100,000-file analysis never blocks the workbench. THE INLINE FALLBACK: when no lane can be created (a worker-restricted embed) or every lane dies mid-run (a packaging quirk, a CSP), the remaining jobs run ComputeFingerprint on the MAIN THREAD with a cooperative yield — the By-Content techniques produce their clusters instead of an unexplained empty board. */
 import { MAX_WORKER_LANES, WorkerCountFor } from "./pipeline";
-import { ComputeFingerprint } from "./organizer.worker";
+import { ComputeFingerprint } from "./organizer-fingerprint";
 import type { OrganizeFingerprint } from "./organizer";
-import type { OrganizerJob, OrganizerResult } from "./organizer.worker";
+import type { OrganizerJob, OrganizerResult } from "./organizer-fingerprint";
 
 /** One lane slot (the in-flight job id rides on the slot — the result's job id resolves the RIGHT lane, never "the first busy one"). */
 interface Lane {
@@ -111,11 +111,17 @@ export class OrganizerPool {
     const laneCount = Math.max(1, Math.min(WorkerCountFor(this.setting), MAX_WORKER_LANES, files.length || 1));
     for (let lane = 0; lane < laneCount; lane += 1) {
       try {
-        const worker = new Worker(new URL("./organizer.worker.ts", import.meta.url), { type: "module" });
+        // The static self-contained worker asset (the bundler's `new Worker(new URL(...))` rewrite boots a classic worker whose chunk registration dies inside the worker — every lane booted MUTE in the shipped build; the static asset under public/workers/ is evaluated natively, so the lane actually answers).
+        const worker = new Worker(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/workers/organizer.worker.js`, { type: "module" });
         // The lane slot (the closure binds the slot, so a result always frees the lane that carried it).
         const slot: Lane = { Worker: worker, Busy: false, CurrentJob: -1 };
         worker.onmessage = (event: MessageEvent<OrganizerResult>) => this.OnResult(slot, event.data);
         worker.onerror = () => this.OnLaneDead(slot);
+        // The deserialization path (a job the lane cannot STRUCTURALLY read — a hostile transfer, a structured-clone failure — used to stall the lane until the silence watchdog retired the whole class; the lane now dies its ONE death with the job re-queued onto a sibling).
+        worker.onmessageerror = () => {
+          console.warn("[DupeXam organizer] a lane failed to deserialize a job — retiring that lane and re-queueing its work.");
+          this.OnLaneDead(slot);
+        };
         this.lanes.push(slot);
       } catch {
         // A failed spin-up leaves the lane out — the remaining lanes carry the queue (a single-lane pool still completes).

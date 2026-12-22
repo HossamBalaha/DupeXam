@@ -64,7 +64,8 @@ jobs:
         with:
           enablement: true
       - name: Build the static site (Pages basePath)
-        run: bunx next build
+        # The self-contained worker bundles build FIRST (the app loads its hash/GPU/organizer lanes from public/workers/*.worker.js — the Pages export serves public/ verbatim, so a lane that skips this step ships stale or missing workers and the workbench boots in its degraded main-thread mode).
+        run: node scripts/build-workers.mjs && bunx next build
         env:
           NEXT_PAGES_BASE: /DupeXam
           NEXT_OUTPUT: export

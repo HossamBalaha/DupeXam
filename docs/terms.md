@@ -15,6 +15,16 @@ Using the hosted site (the landing, download, and workbench pages at hossambalah
 
 The code is licensed under the MIT license — the full grant and its conditions are in the `LICENSE` file. These terms do not narrow the license: the license governs the code, and these terms govern the use of the hosted service and the distributed binaries.
 
+The grant and its edges in one table — what MIT gives you over the code, and what stays outside the grant:
+
+| What the MIT license grants | What it does not grant |
+| --- | --- |
+| Use, copy, modify, and distribute the code | The DupeXam name, branding, and logo — those belong to the project's IP notice |
+| Sublicense and sell copies, including under other terms | Any warranty — the software is provided "as is" |
+| Private use and commercial use alike, without royalty | Any liability of the maintainer for claims or damages |
+
+The reservation layer above is stated in the IP notice (see the read-more table at the bottom of this page); the warranty and liability edges are stated in the `LICENSE` file and the disclaimer it points to.
+
 ## No warranty
 
 The software is provided "as is", without warranty of any kind, express or implied — including merchantability, fitness for a particular purpose, and noninfringement. The limitation of liability is stated in [DISCLAIMER.md](https://github.com/HossamBalaha/DupeXam/blob/main/DISCLAIMER.md) and applies to these terms.
@@ -29,6 +39,16 @@ The software is provided "as is", without warranty of any kind, express or impli
 | Verify downloaded artifacts against the release checksums | Publishes SHA-256 sidecars and in-browser verification on the download hub |
 
 Destructive operations (move, trash, permanent delete) act on your folders at your explicit confirmation. The manifest-first contract makes moves recoverable and the typed `DELETE` gate makes deletion deliberate — but the tool is an assistant, not a backup strategy.
+
+The same split as a chain — each link keeps its side of the contract, and the chain never leaves the last node:
+
+```{mermaid}
+flowchart LR
+    YOU["You — grant folders, review previews, keep backups"] --> APP["DupeXam — verifies before touching, writes recovery manifests, keeps audit records"] --> OS["Your machine — the only place data lives"]
+    style OS fill:#059669,color:#fff
+```
+
+The grant order matters as much as the checks: nothing in the chain reaches your files until you hand over a folder, and every destructive step in the middle link writes its manifest before the first byte moves.
 
 ## The donation link
 
@@ -45,3 +65,12 @@ These terms may change with a release; the dated version always lives in the rep
 ## Governing frame
 
 The project is operated by an individual maintainer (see [ATTRIBUTION.md](https://github.com/HossamBalaha/DupeXam/blob/main/ATTRIBUTION.md) for the operator identity and contact). The software is offered in the hope that it is useful, and nothing here creates a business relationship, a support contract, or an agency of any kind.
+
+## Where to read more
+
+| Document | What it covers |
+| --- | --- |
+| [DISCLAIMER.md](https://github.com/HossamBalaha/DupeXam/blob/main/DISCLAIMER.md) | The no-warranty statement and the liability limitation these terms lean on |
+| [IP_NOTICE.md](https://github.com/HossamBalaha/DupeXam/blob/main/IP_NOTICE.md) | The name, branding, and trademark reservations beyond the code license (the in-docs copy is [the IP notice](./ip-notice.md)) |
+| [docs/privacy.md](./privacy.md) | The local-first data map — what never leaves your machine |
+| [docs/cookies.md](./cookies.md) | The consent banner and the measurement cookies |

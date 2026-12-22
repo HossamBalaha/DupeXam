@@ -51,6 +51,14 @@ if (!Number.isFinite(pinned) && port !== DEFAULT_PORT) {
   console.log(`[dupexam] port ${DEFAULT_PORT} is busy — using ${port} (+${port - DEFAULT_PORT}) instead.`);
 }
 
+// Build the static worker assets BEFORE the dev server boots (the workbench loads its hash/GPU/organizer lanes from public/workers/*.worker.js — the bundler's `new Worker(new URL(...))` rewrite boots mute lanes in the built app, and the dev server must serve the SAME self-contained assets so a dev session exercises the real worker path).
+import { build as buildWorkers } from "./build-workers.mjs";
+const workerBuildFailures = await buildWorkers();
+if (workerBuildFailures > 0) {
+  console.error(`[dupexam] the worker assets failed to build (${workerBuildFailures} failure(s)) — the dev session cannot serve the real worker lanes; fix the build errors first.`);
+  process.exit(1);
+}
+
 // Launch the Next dev server on the chosen port.
 // The repo root resolved from THIS script (a CWD-relative bin path broke launches from outside the checkout).
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

@@ -1,5 +1,5 @@
 /** The recovery engine: loading and validating `.recovery` manifests, the browser and native restore paths, and the durable restored-flag stamping (IndexedDB + the on-disk file). Split from the dispositions executor — the restore path is its own concern; the modules reference each other only at call time. */
-import { Executor, type RecoveryEntry, type RecoveryManifest } from "./executor";
+import { Executor, CallNativeWithRetry, type RecoveryEntry, type RecoveryManifest } from "./executor";
 import { GetDesktopBridge } from "./fs-compat";
 import { GetRecord, PutRecord, RecallHandle, RecordOperation } from "./storage";
 import { APP_NAME, APP_VERSION } from "./config";
@@ -225,10 +225,20 @@ export const RecoveryEngine = {
           }
         }
       }
-      // The same-named destination grant first (the destination name from the manifest).
+      // The same-named destination grant first (the destination name from the manifest) — VERIFIED like every other adoption branch (a bare existence probe once adopted whatever same-named file the destination grant held; the size must match and, when the manifest carries the checksum, the bytes must too — an unrelated same-named original can never be "restored" onto itself).
       const byName = ResolveRoot(entry.NewPath.split("/")[0] ?? "");
       if (!source && byName) {
-        source = await resolveFileDir(byName, newRel);
+        const found = await resolveFileDir(byName, newRel);
+        if (found) {
+          try {
+            const candidate = await found.dir.getFileHandle(found.name).then((handle) => handle.getFile());
+            if (candidate.size === entry.Size && (!entry.Sha256 || (await Executor.FileSha256(candidate)) === entry.Sha256)) {
+              source = found;
+            }
+          } catch {
+            // An unreadable candidate is not adoptable — the probes below get their turn.
+          }
+        }
       }
       // The fallback: a granted root that contains the new relative path — EXCLUDING the original root (it would hand back an unrelated same-named ORIGINAL file, and restoring "from" it would move and delete the user's original). The adoption is VERIFIED (a mere existence probe once adopted whatever same-named file it found first — photo libraries constantly hold same-named files in different folders): the size must match, and whenever the manifest carries the checksum the bytes must match too.
       if (!source) {
@@ -408,7 +418,7 @@ export const RecoveryEngine = {
     // The moved-file existence probe below the destination (the already-restored idempotency check reads it). A rejected IPC reads as a miss — the per-entry isolation above settles the entry, the probe never aborts the restore.
     const destExists = async (rel: string): Promise<boolean> => {
       try {
-        const probe = await bridge.pathExists(`${destinationPath}/${rel}`);
+        const probe = await bridge.pathExists(`${destinationPath}/${rel}`).catch(() => ({ Ok: false, Exists: false, IsDir: false }));
         return probe.Ok === true && probe.Exists === true;
       } catch {
         return false;
@@ -438,7 +448,7 @@ export const RecoveryEngine = {
         if (probe.Ok === true && probe.Exists === true) {
           // The size verification (the same guard the idempotency check carries — a different
           // file squatting under the recorded path is not the moved copy).
-          const size = await bridge.fileSize(rootRel);
+          const size = await bridge.fileSize(rootRel).catch(() => ({ Ok: false, Size: -1 }));
           if (size.Ok === true && size.Size === entry.Size) {
             return rootRel;
           }
@@ -448,7 +458,7 @@ export const RecoveryEngine = {
         const destRel = `${destinationPath}/${newRel}`;
         const destProbe = await bridge.pathExists(destRel).catch(() => ({ Ok: false, Exists: false, IsDir: false }));
         if (destProbe.Ok === true && destProbe.Exists === true) {
-          const size = await bridge.fileSize(destRel);
+          const size = await bridge.fileSize(destRel).catch(() => ({ Ok: false, Size: -1 }));
           if (size.Ok === true && size.Size === entry.Size) {
             return destRel;
           }
@@ -492,10 +502,10 @@ export const RecoveryEngine = {
       // The IDEMPOTENT re-restore check: the moved file is gone but the original path already holds a file of the same size.
       if (!sourcePath) {
         // The SIZE-verified idempotency (an existence-only probe used to accept ANY file at the original path as "already restored" — a different file squatting there was silently reported as the restored original).
-        const alreadyBack = await bridge.pathExists(`${rootPath}/${entry.OriginalRelPath}`);
+        const alreadyBack = await bridge.pathExists(`${rootPath}/${entry.OriginalRelPath}`).catch(() => ({ Ok: false, Exists: false, IsDir: false }));
         if (alreadyBack.Ok === true && alreadyBack.Exists === true) {
           // The size probe (the preload and the main process ship together, so the channel always exists).
-          const probed = await bridge.fileSize(`${rootPath}/${entry.OriginalRelPath}`);
+          const probed = await bridge.fileSize(`${rootPath}/${entry.OriginalRelPath}`).catch(() => ({ Ok: false, Size: -1 }));
           if (probed.Ok === true && probed.Size === entry.Size) {
             settle(entry.OriginalPath, true, `OK ${entry.OriginalPath} — already restored (the moved copy is gone from the destination and the original holds a file of the recorded size).`);
             continue;
@@ -511,7 +521,7 @@ export const RecoveryEngine = {
       // The per-entry IPC isolation (the move loop's own contract: a dead shell process or a dropped channel settles THIS entry as a failure instead of rejecting the whole restore mid-flight — the summary, the cleanup and the audit below all still run).
       let outcome: { Ok: boolean; FinalName?: string; Reason?: string };
       try {
-        outcome = await bridge.moveFile(sourcePath, rootPath, targetRel, "suffix");
+        outcome = await CallNativeWithRetry(() => bridge.moveFile(sourcePath, rootPath, targetRel, "suffix"));
       } catch (bridgeError) {
         outcome = { Ok: false, Reason: `the desktop bridge call failed (${String((bridgeError as Error)?.message ?? bridgeError)})` };
       }

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { CheckpointRootsAccessible } from "@/components/dupexam/ide-scan";
 import { Executor } from "@/lib/dupexam/executor";
-import { ComputeFingerprint } from "@/lib/dupexam/organizer.worker";
+import { ComputeFingerprint } from "@/lib/dupexam/organizer-fingerprint";
 import { HashQuick } from "@/lib/dupexam/worker-core";
 import type { FileRecord, ScanRoot } from "@/lib/dupexam/types";
 

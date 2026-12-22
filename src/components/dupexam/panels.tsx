@@ -189,6 +189,26 @@ function useLogClear() {
 }
 
 /** The log view — the output panel tab: search + level floor + export buttons + clear (the clipboard strip reads the ring through the store). */
+
+/** The logger's pub/sub subscription helper (the header-count chip's useSyncExternalStore subscribe — one listener per mounted chip). */
+function SubscribeLogCounts(listener: () => void): () => void {
+  return Logger.OnEntry(() => listener());
+}
+
+/** The live header-count chip — subscribed to the logger itself (the surrounding toolbar re-renders only on its OWN state, so a bare inline read of Logger.Count went stale between unrelated re-renders — the header chip now re-renders on every append/clear, exactly when its number changes). */
+export function LogCountChip({ modal = false }: { modal?: boolean }) {
+  // The snapshot: the live pair as one comparable string (unchanged values never re-render). The SERVER snapshot answers the static prerender with the empty pair (the chip hydrates to the live ring on the client — useSyncExternalStore demands the third argument whenever a page prerenders).
+  const counts = React.useSyncExternalStore(SubscribeLogCounts, () => (modal ? `${Logger.Count} entries` : `${Logger.Count}/${Logger.Dropped() + Logger.Count}`), () => (modal ? "0 entries" : "0/0"));
+  const [live, appended] = counts.split("/").map(Number);
+  return modal ? (
+    <span className="tabular text-xs text-[var(--text-muted)]">{live.toLocaleString()} entries</span>
+  ) : (
+    <span className="tabular text-xs text-[var(--text-muted)]" title={`Live window: ${live.toLocaleString()} of ${appended.toLocaleString()} appended`}>
+      {live.toLocaleString()} / {appended.toLocaleString()}
+    </span>
+  );
+}
+
 export function LogView() {
   // The state + actions (the clipboard strip reads the ring through the store).
   const ide = useIde();
@@ -218,9 +238,7 @@ export function LogView() {
       <div className="flex flex-wrap items-center gap-2 border-b bg-[var(--surface)] px-3 py-2">
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search the log…" className="h-7 w-48 text-xs" aria-label="Search the log" />
         <LevelChips chipFloor={chipFloor} onChipFloorChange={setChipFloor} />
-        <span className="tabular text-xs text-[var(--text-muted)]" title={`Live window: ${Logger.Count.toLocaleString()} of ${(Logger.Dropped() + Logger.Count).toLocaleString()} appended`}>
-          {Logger.Count.toLocaleString()} / {(Logger.Dropped() + Logger.Count).toLocaleString()}
-        </span>
+        <LogCountChip />
         <div className="ml-auto flex items-center gap-1.5">
           <LogExportButtons onExported={(kind) => ide.Toast(`The log window exported as ${kind.toUpperCase()}.`, "success", "Log exported")} />
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={clearLog} title={ide.settings.ui.confirmLogClear ? "A confirmation opens first (Interface settings)" : "Clears immediately (the confirmation is off in Interface settings)"}>
@@ -257,7 +275,7 @@ export function LogModalBody() {
       <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2">
         <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search the log…" className="h-7 w-48 text-xs" aria-label="Search the log (modal)" />
         <LevelChips chipFloor={chipFloor} onChipFloorChange={setChipFloor} />
-        <span className="tabular text-xs text-[var(--text-muted)]">{Logger.Entries.length.toLocaleString()} entries</span>
+        <LogCountChip modal />
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={copyAll} title="Copy the whole live window to the clipboard">
             <ClipboardCopy className="size-3.5" /> Copy all

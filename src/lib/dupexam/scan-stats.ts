@@ -12,6 +12,8 @@ export interface LiveScanStats {
   Paused: boolean;
   /** The enumerated-file count. */
   FilesSeen: number;
+  /** The files the criteria FILTERED OUT during the walk (hidden, zero-byte, size, extension, include/exclude — the kept-vs-staged difference the root chips otherwise hide). */
+  FilesFiltered: number;
   /** The enumerated-byte total. */
   BytesSeen: number;
   /** The enumeration rate (files per second since the scan started). */
@@ -82,7 +84,7 @@ export interface LiveScanStats {
 
 /** The idle baseline (a fresh scan resets to this before its first tick). */
 export function EmptyLiveStats(): LiveScanStats {
-  return { Phase: "idle", Paused: false, FilesSeen: 0, BytesSeen: 0, Rate: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, BytesHashed: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StartedAt: 0, StageStartedAt: 0, ProgressLabel: "", ProgressRatio: 0, ProgressDetail: "", LiveLanes: 0, PinnedLanes: 0, Governor: false, GpuLabel: "", GpuActive: false, GpuProbe: false, GpuProbeStartedAt: 0, StreamedQuick: 0, GpuJobsServed: 0, MemoHits: 0, PeakLanes: 0, DeviceMemoryGb: 0, CpuCores: 0 };
+  return { Phase: "idle", Paused: false, FilesSeen: 0, FilesFiltered: 0, BytesSeen: 0, Rate: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, BytesHashed: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StartedAt: 0, StageStartedAt: 0, ProgressLabel: "", ProgressRatio: 0, ProgressDetail: "", LiveLanes: 0, PinnedLanes: 0, Governor: false, GpuLabel: "", GpuActive: false, GpuProbe: false, GpuProbeStartedAt: 0, StreamedQuick: 0, GpuJobsServed: 0, MemoHits: 0, PeakLanes: 0, DeviceMemoryGb: 0, CpuCores: 0 };
 }
 
 /** The store: the current stats, the listener set and the mutation API (a Set patch merges shallowly and notifies once). */

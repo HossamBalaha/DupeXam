@@ -21,7 +21,7 @@ This page covers DupeXam's accessibility suite, its semantics, and its responsiv
 | Tabular numerals | Aligned digits in data columns. |
 | Muted colors | Reduced saturation. |
 | Focus indicators | Visible focus ring on every control. |
-| Reading comfort | Caps dialog text width near 78 characters. |
+| Reading comfort | A warmer, paper-toned reading palette for the shell, dialogs and menus (a color treatment, not a width cap). |
 
 ## How the switches reach the interface
 
@@ -35,9 +35,49 @@ flowchart LR
     style D fill:#059669,color:#fff
 ```
 
+## Painting without a flash
+
+The stored switches are read by a small before-first-paint script in the document head — it parses `dupexam.settings.v1`, writes the theme tokens, and stamps the a11y attributes onto the document root before the browser composes its first frame, so a high-contrast or reduced-motion visitor never sees the default interface flash first:
+
+```{mermaid}
+flowchart LR
+    S["The before-first-paint script"] -- "reads dupexam.settings.v1" --> V["The CSS variables swap"]
+    V -- "theme tokens + the a11y attributes on the root" --> F["The first frame"]
+    style F fill:#059669,color:#fff
+```
+
+One honest edge: the script covers the switches the CSS layer can express alone (contrast, motion, the CVD filters, dyslexia, large targets, underlined links, readable spacing, muted colors); the remaining ones — focus indicators, aligned numbers, and the reading-comfort body class — land with the hydrated app a beat later, because they need the body element or the full settings module.
+
+## The switch-to-attribute map
+
+The eleven switches, what each one changes, and how it composes with its neighbors — the first three ride one composed `filter` declaration on the document root, so contrast, saturation and the color-blind filters multiply instead of overriding each other:
+
+| Switch | What it changes | How it stacks |
+| --- | --- | --- |
+| High contrast | Border and text contrast (a 1.25 contrast multiplier) | `data-contrast` — one factor of the composed root filter |
+| Color-blind mode | The deuteranopia/protanopia/tritanopia simulation filters | `data-cvd` — the filter factor in the same composed root filter |
+| Mute colors | Reduced saturation (0.6) | `data-muted-colors` — the saturation factor in the same composed root filter |
+| Reading comfort tint | A warm sepia wash over the shell surfaces, dialogs and menus included | The `reading-comfort` class on the body — rides alongside the root filter, never fights it |
+| Dyslexia-friendly font | The dyslexia font stack with wider letter and word spacing | `data-dyslexia` — an independent font rule |
+| Aligned numbers | Tabular figures in tables, menus, status chips and grid cells | `data-numbers` — an independent numeral rule |
+| Reduce motion | Animations and transitions reduced to near-zero | `data-motion` — independent, and the OS `prefers-reduced-motion` query lands in the same place |
+| Large click targets | Minimum 44px interactive controls | `data-targets` — an independent sizing rule |
+| Underline links | Every in-content link carries a visible underline | `data-links` — an independent decoration rule |
+| Readable spacing | Grown paragraph and list spacing, relaxed line height | `data-spacing` — an independent layout rule |
+| Focus indicators | A visible focus ring on every control | `data-focus` — an independent outline rule |
+
 ## Semantics
 
 The app ships with a skip link, `role="banner"`/`main`/`contentinfo` landmarks, `aria-label` on every control, `aria-sort` on sortable headers, `aria-expanded` on menus and group chevrons, `role="status"` skeletons, a polite toast region, and a labeled log view. Keyboard users can reach everything: menus support arrow keys, the palette supports arrows and Enter, and the table is focusable with a grid role.
+
+The keyboard story in one table — where the ring walks, and what each press does over it:
+
+| Key | Surface | What one press does |
+| --- | --- | --- |
+| ⬆️ / ⬇️ | Menus, the palette, the results grid | Arrow-key roving — the focus ring walks one entry at a time, no pointer needed |
+| `Space` | The results grid | Toggles the focused row — select a member, expand a group head |
+| `Enter` | The results grid | Opens the focused group's detail card |
+| `Esc` | Anywhere | Three-way: a nested overlay swallows the press (the dialog beneath keeps its edits), the cascade closes the topmost open surface, and a running disposition wizard arms its cancel confirmation instead of closing |
 
 ## Responsive layout
 

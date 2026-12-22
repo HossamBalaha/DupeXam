@@ -20,6 +20,7 @@ import { AppWizard } from "@/components/dupexam/app-wizard";
 import { GuidedTour } from "@/components/dupexam/guided-tour";
 import { WorkspaceWelcome } from "@/components/dupexam/workspace-welcome";
 import { OrganizerTabBody, OrganizerPreviewTabBody } from "@/components/dupexam/organizer-dialog";
+import { StyledTooltips } from "@/components/dupexam/styled-tooltips";
 import { LAYOUT_KEYS, TOUR_SEEN_KEY } from "@/lib/dupexam/config";
 import { useLiveScanStats } from "@/lib/dupexam/scan-stats";
 import { FormatBytes, FormatDurationMs } from "@/lib/dupexam/utils";
@@ -130,12 +131,13 @@ function LivePhaseLabel() {
   );
 }
 
-/** The clean-scan summary rows (ONE source — the read-only card, the Show dialog and the Copy text all derive from it, so the three surfaces can never disagree). Each row reads the SETTLED state: the ide store's completion snapshot (files, roots, criteria) plus the live-stats store's final figures (bytes read, digests, GPU jobs, cache hits, duration) — read-only by construction, no control touches it. */
-function BuildScanSummaryRows(ide: ReturnType<typeof useIde>, live: ReturnType<typeof useLiveScanStats>): { label: string; value: string }[] {
+/** The clean-scan summary rows (ONE source — the read-only card, the Show dialog and the Copy text all derive from it, so the three surfaces can never disagree). Each row reads the SETTLED state: the ide store's completion snapshot (files, roots, criteria) plus the live-stats store's final figures (bytes read, digests, GPU jobs, cache hits, duration) — read-only by construction, no control touches it. A row may carry a NOTE — the long explanation that used to ride INSIDE the value (a 170-character single-cell string that overflowed the card's right edge instead of wrapping; the note now renders as its own wrapped, muted second line and the value stays the bare figure). */
+function BuildScanSummaryRows(ide: ReturnType<typeof useIde>, live: ReturnType<typeof useLiveScanStats>): { label: string; value: string; note?: string }[] {
   // The duration (started→now of the settled scan; the completion snapshot left the final wall time on the store).
   const durationMs = live.StartedAt > 0 ? Math.max(0, (live.Phase === "done" || live.Phase === "cancelled" || live.Phase === "error" ? Math.max(live.StartedAt, live.StageStartedAt || live.StartedAt) : Date.now()) - live.StartedAt) : 0;
   return [
     { label: "Files scanned", value: ide.files.length.toLocaleString() },
+    { label: "Filtered by the criteria", value: live.FilesFiltered > 0 ? live.FilesFiltered.toLocaleString() : "0", note: live.FilesFiltered > 0 ? "Hidden, zero-byte, size, extension or pattern — the walker saw these files and skipped them by the scan criteria; the count explains a kept figure smaller than the staged root count." : undefined },
     { label: "Bytes scanned", value: FormatBytes(live.BytesSeen > 0 ? live.BytesSeen : ide.files.reduce((acc, file) => acc + file.Size, 0)) },
     { label: "Roots granted", value: ide.roots.length.toLocaleString() },
     { label: "Duplicate groups", value: "0" },
@@ -151,7 +153,7 @@ function BuildScanSummaryText(ide: ReturnType<typeof useIde>, live: ReturnType<t
   // The headline + guidance the empty state carries (the copied summary reads standalone in a chat or an issue report).
   const headline = `No duplicates found among ${ide.files.length.toLocaleString()} scanned file${ide.files.length === 1 ? "" : "s"}.`;
   const guidance = "The tree you granted is clean under the current criteria — adjust the size bounds or enable similar matching in the Scan tab, then run another scan.";
-  const rows = BuildScanSummaryRows(ide, live).map((row) => `${row.label}: ${row.value}`);
+  const rows = BuildScanSummaryRows(ide, live).map((row) => `${row.label}: ${row.value}${row.note ? ` (${row.note})` : ""}`);
   return ["DupeXam scan summary", headline, ...rows, guidance].join("\n");
 }
 
@@ -176,9 +178,12 @@ function CleanScanSummary({ ide }: { ide: ReturnType<typeof useIde> }) {
       <div className="border-b bg-[var(--surface-hover)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Scan statistics (read-only)</div>
       <div className="grid grid-cols-1 sm:grid-cols-2">
         {rows.map((row) => (
-          <div key={row.label} className="flex items-baseline justify-between gap-3 border-b border-[var(--border)]/40 px-3 py-1.5 text-xs last:border-b-0">
-            <span className="min-w-0 shrink text-[var(--text-muted)]">{row.label}</span>
-            <span className="shrink-0 font-mono tabular text-[11px] font-medium">{row.value}</span>
+          <div key={row.label} className="flex flex-col items-baseline justify-between gap-0.5 border-b border-[var(--border)]/40 px-3 py-1.5 text-xs last:border-b-0">
+            <span className="flex w-full min-w-0 items-baseline justify-between gap-3">
+              <span className="min-w-0 shrink text-[var(--text-muted)]">{row.label}</span>
+              <span className="min-w-0 shrink-0 font-mono tabular text-[11px] font-medium">{row.value}</span>
+            </span>
+            {row.note && <span className="w-full min-w-0 whitespace-normal break-words text-[10px] leading-relaxed text-[var(--text-muted)]">{row.note}</span>}
           </div>
         ))}
       </div>
@@ -213,9 +218,12 @@ function SummaryDialog({ ide, open, onClose }: { ide: ReturnType<typeof useIde>;
           <div className="overflow-x-auto rounded-lg border">
             <div className="border-b bg-[var(--surface-hover)] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Scan statistics</div>
             {rows.map((row) => (
-              <div key={row.label} className="flex items-baseline justify-between gap-3 border-b border-[var(--border)]/40 px-3 py-1.5 text-xs">
-                <span className="min-w-0 shrink text-[var(--text-muted)]">{row.label}</span>
-                <span className="shrink-0 font-mono tabular text-[11px] font-medium">{row.value}</span>
+              <div key={row.label} className="flex flex-col items-baseline gap-0.5 border-b border-[var(--border)]/40 px-3 py-1.5 text-xs last:border-b-0">
+                <span className="flex w-full min-w-0 items-baseline justify-between gap-3">
+                  <span className="min-w-0 shrink text-[var(--text-muted)]">{row.label}</span>
+                  <span className="min-w-0 shrink-0 font-mono tabular text-[11px] font-medium">{row.value}</span>
+                </span>
+                {row.note && <span className="w-full min-w-0 whitespace-normal break-words text-[10px] leading-relaxed text-[var(--text-muted)]">{row.note}</span>}
               </div>
             ))}
           </div>
@@ -801,13 +809,13 @@ function IdeShell() {
             {!narrowViewport && <div className="dupexam-split-gutter" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar (double-click to reset)" onPointerDown={dragSidebar} onDoubleClick={resetSidebar} />}
           </>
  )}
-        {/* The main column — a whole-surface drop target: folders dropped anywhere over the workspace grant as roots (handle grants on Chromium, staged files elsewhere). */}
+        {/* The main column — a whole-surface drop target: folders dropped anywhere over the workspace grant as roots (handle grants on Chromium, staged files elsewhere). The FILES-ONLY gate: a drag that carries no file (a text selection dragged from the log panel or the output tabs toward a resize gutter, a link dragged from the docs) is IGNORED — the overlay never opens for it and the drop never navigates. */}
         <div
           className="relative flex min-w-0 flex-1 flex-col"
           data-tutorial="workspace"
-          onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; if (!dropActive) { setDropActive(true); } }}
+          onDragOver={(event) => { if (!event.dataTransfer.types.includes("Files")) { return; } event.preventDefault(); event.dataTransfer.dropEffect = "copy"; if (!dropActive) { setDropActive(true); } }}
           onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) { setDropActive(false); } }}
-          onDrop={(event) => { setDropActive(false); if (event.defaultPrevented) { return; } void GrantDrop(ide, event); }}
+          onDrop={(event) => { setDropActive(false); if (event.defaultPrevented) { return; } if (!event.dataTransfer.types.includes("Files")) { return; } void GrantDrop(ide, event); }}
         >
           {/* The drop overlay (the full-surface affordance while a drag hovers the workspace). */}
           {dropActive && (
@@ -868,8 +876,8 @@ function IdeShell() {
                 {ide.tab !== "organizer" && ide.tab !== "organizer-preview" && (ide.tab === "results" ? (hasResults ? <ResultsView /> : scanCompleted ? (
                   <div className="dupexam-scroll flex h-full flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-6 text-center">
                     <CircleCheck className="size-10 shrink-0 text-[var(--success)]" aria-hidden="true" />
-                    <p className="text-sm font-medium">No duplicates found among {ide.files.length.toLocaleString()} scanned file{ide.files.length === 1 ? "" : "s"}.</p>
-                    <p className="max-w-md text-xs text-[var(--text-muted)]">The tree you granted is clean under the current criteria — adjust the size bounds or enable similar matching in the Scan tab, then run another scan.</p>
+                    <p className="max-w-xl text-balance text-sm font-medium">No duplicates found among {ide.files.length.toLocaleString()} scanned file{ide.files.length === 1 ? "" : "s"}.</p>
+                    <p className="max-w-md text-balance text-xs text-[var(--text-muted)]">The tree you granted is clean under the current criteria — adjust the size bounds or enable similar matching in the Scan tab, then run another scan.</p>
                     {/* The read-only completion statistics (the honest final figures the scan closed on — read-only by construction: every row renders from the settled state, no control touches it). */}
                     <CleanScanSummary ide={ide} />
                     {/* The two affordances the user asked for: copy the summary, show the summary. */}
@@ -1020,6 +1028,8 @@ function IdeShell() {
       <SummaryDialog ide={ide} open={summaryDialogOpen} onClose={() => setSummaryDialogOpen(false)} />
       {/* The always-mounted progress mirror: the document title + the desktop taskbar button track the live scan percent from the SHELL level, and every terminal phase (done, cancelled, error) clears them — the old per-surface writer unmounted with the Results tab jump and the taskbar stayed lodged at the last ratio. */}
       <ScanProgressMirror />
+      {/* The styled-tooltip layer: every native title attribute in the workbench (the duplicate rows' and gallery tiles' paths first among them) renders through the app's own tooltip card — one document-level runtime, gated by the Interface ▸ hint-tooltips setting. */}
+      <StyledTooltips />
       <ToastStack />
     </div>
  );

@@ -34,8 +34,8 @@ export function ParseSize(text: string): number {
   if (!Number.isNaN(bare) && Number.isFinite(bare)) {
     return Math.max(0, Math.round(bare));
   }
-  // Split the numeric head from the unit tail (the "bytes"/KiB/MiB/GiB/TiB spellings parse too — they always collapsed to 0 before).
-  const match = raw.match(/^([\d.]+)\s*([kmgt]?i?b?|bytes)$/);
+  // Split the numeric head from the unit tail (the "bytes"/KiB/MiB/GiB/TiB spellings parse too — they always collapsed to 0 before). A comma decimal ("1,5 MB" — the common EU input in the organizer's rule builder) normalizes to the dot form first; it used to parse to 0 and make the rule silently match nothing.
+  const match = raw.replace(",", ".").match(/^([\d.]+)\s*([kmgt]?i?b?|bytes)$/);
   if (!match) {
     return 0;
   }

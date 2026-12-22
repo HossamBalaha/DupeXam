@@ -15,6 +15,7 @@ import { ProbePower, ProbeDriveKind, TuningForDrive } from "@/lib/dupexam/compli
 import { Logger } from "@/lib/dupexam/logger";
 import { SnapshotInputRoot, RestoreInputRoot, type GrantedRoot, type InputRootSnapshot } from "@/lib/dupexam/fs-compat";
 import { FormatBytes, PerceptualHash } from "@/lib/dupexam/utils";
+import { APP_NAME, APP_VERSION } from "@/lib/dupexam/config";
 import type { IdeState, ScanCheckpoint } from "./ide-types";
 
 /** ── The session-persistence layer (input roots survive reloads through IndexedDB; FS-API handles ride the Handles store) ─────────── */
@@ -369,6 +370,14 @@ export function CheckpointRootsAccessible(rootNames: string[], roots: { Name: st
   return rootNames.every((name) => grantedLower.has(name.toLowerCase()) || sessionLower.has(name.toLowerCase()));
 }
 
+/** The live scan's captured roots (the resume-time drift gate reads them — the runner's own closure is unreachable from the actions slice, so this module-level registry carries the scan's root list for the one place that needs it: the Resume action's world re-verification before the pause lifts). */
+let liveScanRoots: ScanRoot[] = [];
+
+/** Read the live scan's captured roots (empty when no scan is running — a no-scan resume is a plain toggle). */
+export function GetLiveScanRoots(): ScanRoot[] {
+  return liveScanRoots;
+}
+
 /** The scan orchestrator factory — one RunScan closure over the live state, the shared refs and the writer. */
 export function CreateScanRunner(deps: ScanRunnerDeps) {
   // The one-shot criteria handoff (ApplyPreset → the next RunScan in the same tick).
@@ -431,7 +440,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
     const priorSelection = deps.ReadState().selected.size;
     const priorKeepers = deps.ReadState().keepers.size;
     // The clamped score floor rides the state (the slider re-filters similar groups without a rescan).
-    deps.WriteState((prev) => ({ ...prev, files: [], groups: [], selected: new Set(), keepers: new Set(), expanded: new Set(), pinned: new Set(), undoStack: [], groupDetail: null, suggestedStrategy: null, scoreFloor: 0, scan: { Phase: "enumerate", Paused: false, Cancelled: false, FilesSeen: 0, BytesSeen: 0, Rate: 0, StartedAt: Date.now(), Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: Date.now() }, progress: { Label: "Enumerating files", Ratio: 0, Detail: "" }, tab: "scan", scanLocked: true, lastScanCriteria: criteria, filterOnlyDiff: false, checkpoint: null }));
+    deps.WriteState((prev) => ({ ...prev, files: [], groups: [], selected: new Set(), keepers: new Set(), expanded: new Set(), pinned: new Set(), undoStack: [], groupDetail: null, suggestedStrategy: null, scoreFloor: 0, scan: { Phase: "enumerate", Paused: false, Cancelled: false, FilesSeen: 0, FilesFiltered: 0, BytesSeen: 0, Rate: 0, StartedAt: Date.now(), Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: Date.now() }, progress: { Label: "Enumerating files", Ratio: 0, Detail: "" }, tab: "scan", scanLocked: true, lastScanCriteria: criteria, filterOnlyDiff: false, checkpoint: null }));
     // The async orchestration (IIFE — setState closures read the live arrays).
     void (async () => {
       // The start timestamp (captured in the async body — event handlers may call impure functions, the render path must stay pure).
@@ -476,6 +485,8 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
       const files: FileRecord[] = [];
       // The live root list snapshot ('s counterpart: the scan reads THIS list; roots added after the start are named in the toast at AddRoot time).
       const roots = state.roots;
+      // The live-roots registry fill (the resume-time drift gate reads the scan's own captured roots — the sidebar list the scan STARTED over, not whatever it looks like now).
+      liveScanRoots = roots;
       // The ONE shared stage context: one worker pool + one resolution cache across every stage (three spin-ups collapsed into one). The GPU lane is attached when the setting says auto AND this browser exposes WebGPU AND the desktop shell has not disabled hardware acceleration (the shell's gpuDisabled / ANGLE fallback config is the honest pre-check — a shell booted with --disable-gpu has no adapter to probe, and the scan names that instead of a generic "adapter was not usable"). The lane's own Ready handshake makes the final call (a refused adapter retires the lane before any job routes to it, and the CPU lanes carry the scan unchanged).
       const autoGovernor = state.settings.performance.workerCount === "auto";
       // The desktop-shell GPU pre-check (a promise — the shell's config read is async; the plain browser resolves immediately with no objection).
@@ -603,10 +614,11 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         let lastEnumTick = 0;
         let enumSeen = 0;
         let enumBytes = 0;
+        let enumFiltered = 0;
         let enumRate = 0;
         const BuildEnumDetail = (streamed: number, gpuJobs: number, lanes: number) => {
           // Line 1 is always the walk itself; line 2 names the overlap's parallel hashing (the multi-processing the walk rides on) only once something actually hashed — the scan interface shows the mechanism, not a dead line.
-          const walkLine = `${enumSeen.toLocaleString()} files · ${FormatBytes(enumBytes)} enumerated · ${Math.round(enumRate).toLocaleString()} files/s`;
+          const walkLine = `${enumSeen.toLocaleString()} files · ${FormatBytes(enumBytes)} enumerated · ${Math.round(enumRate).toLocaleString()} files/s${enumFiltered > 0 ? ` · ${enumFiltered.toLocaleString()} filtered by the criteria` : ""}`;
           if (streamed <= 0) {
             return walkLine;
           }
@@ -614,16 +626,18 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           const laneWord = lanes > 0 ? ` across ${lanes.toLocaleString()} worker lane${lanes === 1 ? "" : "s"}` : "";
           return `${walkLine}\n${streamed.toLocaleString()} quick checksums pre-hashed during the walk${gpuShare}${laneWord} — hashing runs in parallel with the enumeration, so the quick stage starts part-way done`;
         };
-        const enumTick = (seen: number, bytes: number) => {
+        const enumTick = (seen: number, bytes: number, filtered: number) => {
           const now = Date.now();
+          // The closure figures update on EVERY tick (the completion write below reads the final filtered count even when it lands inside the throttle window).
+          enumSeen = seen;
+          enumBytes = bytes;
+          enumFiltered = filtered;
           if (now - lastEnumTick < 125) {
             return;
           }
           lastEnumTick = now;
-          enumSeen = seen;
-          enumBytes = bytes;
           enumRate = seen / Math.max(0.001, (now - startedAt - pausedMs) / 1000);
-          SetLiveScanStats({ FilesSeen: seen, BytesSeen: bytes, Rate: enumRate, ProgressDetail: BuildEnumDetail(streamedQuickSeen, ctx.Pool.GpuJobsServed, autoGovernor ? ctx.Pool.LiveSize : ctx.Size) });
+          SetLiveScanStats({ FilesSeen: seen, FilesFiltered: filtered, BytesSeen: bytes, Rate: enumRate, ProgressDetail: BuildEnumDetail(streamedQuickSeen, ctx.Pool.GpuJobsServed, autoGovernor ? ctx.Pool.LiveSize : ctx.Size) });
         };
         // The throttled overlap progress (the streamed quick-hash counters — the same 8 Hz store discipline; the bytes are the sampled windows the streamed jobs READ, landed on the cumulative BytesHashed figure through the delta cursor below). The detail line re-renders through BuildEnumDetail so the walk figures and the overlap figures land on their OWN lines (the full text wraps, nothing truncates behind an ellipsis).
         let lastStreamTick = 0;
@@ -973,7 +987,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           files: [...files],
           groups: allGroups,
           // StageStartedAt carries the COMPLETION stamp now (the duration card's settled branch reads it as the end time — it used to hold the LAST STAGE's start, so a scan with a 5-minute similar pass reported a duration 5 minutes short).
-          scan: { ...prev.scan, Phase: "done", FilesSeen: files.length, BytesSeen: files.reduce((acc, f) => acc + f.Size, 0), Rate: files.length / Math.max(0.001, (Date.now() - startedAt - pausedMs) / 1000), StageStartedAt: Date.now() },
+          scan: { ...prev.scan, Phase: "done", FilesSeen: files.length, FilesFiltered: enumFiltered, BytesSeen: files.reduce((acc, f) => acc + f.Size, 0), Rate: files.length / Math.max(0.001, (Date.now() - startedAt - pausedMs) / 1000), StageStartedAt: Date.now() },
           progress: null,
           expanded: allGroups.length > 0 ? new Set([allGroups[0].GroupIdx]) : new Set(),
           tab: deps.ReadState().settings.ui.jumpToResults ? "results" : prev.tab,
@@ -981,7 +995,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
           resultsVersion: prev.treeVersion,
         }));
         // The live store's completion snapshot (the chips keep the final figures after the last tick).
-        SetLiveScanStats({ Phase: "done", Paused: false, FilesSeen: files.length, BytesSeen: files.reduce((acc, f) => acc + f.Size, 0), Rate: files.length / Math.max(0.001, (Date.now() - startedAt - pausedMs) / 1000), StageStartedAt: Date.now(), ProgressLabel: "", ProgressRatio: 1, ProgressDetail: "", Governor: false, GpuJobsServed: ctx.Pool.GpuJobsServed });
+        SetLiveScanStats({ Phase: "done", Paused: false, FilesSeen: files.length, FilesFiltered: enumFiltered, BytesSeen: files.reduce((acc, f) => acc + f.Size, 0), Rate: files.length / Math.max(0.001, (Date.now() - startedAt - pausedMs) / 1000), StageStartedAt: Date.now(), ProgressLabel: "", ProgressRatio: 1, ProgressDetail: "", Governor: false, GpuJobsServed: ctx.Pool.GpuJobsServed });
         // The completion toast.
         const wasted = allGroups.reduce((acc, group) => acc + group.Wasted, 0);
         // The fresh-results reset note: a completed scan REPLACES the results, so the previous selection and the ticked keepers clear (their indices pointed into the old table). The note names it — a user whose 33 ticked keepers vanished used to read "0 members selected" as a bug.
@@ -1010,7 +1024,7 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         if (webhookUrl) {
           void import("@/lib/dupexam/compliance").then(({ PostScanSummary }) => {
             PostScanSummary(webhookUrl, {
-              App: "DupeXam 0.3.0",
+              App: `${APP_NAME} ${APP_VERSION}`,
               At: new Date().toISOString(),
               Files: files.length,
               Groups: allGroups.length,
@@ -1055,6 +1069,8 @@ export function CreateScanRunner(deps: ScanRunnerDeps) {
         }
         // The cancel slot release (a later scan owns its own context).
         liveCtx = null;
+        // The live-roots registry release (a later scan re-fills it at its own start).
+        liveScanRoots = [];
         // The one pool teardown (the scan's single spin-up/shutdown pair).
         ctx.Shutdown();
       }

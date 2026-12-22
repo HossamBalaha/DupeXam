@@ -349,13 +349,13 @@ describe("the plan builder", () => {
     ];
     const plan = BuildOrganizePlan({ Technique: "pattern-versioned", Files: versionedFiles, Fingerprints: null }, ParseSize);
     const destinationOf = new Map(plan.Entries.map((entry) => [entry.Idx, entry.ClusterKey]));
-    // The highest version token wins (v10 beats v2 — a numeric compare, not a string compare).
-    expect(destinationOf.get(2)).toBe("Keep: report");
-    expect(destinationOf.get(0)).toBe("Superseded: report");
-    expect(destinationOf.get(1)).toBe("Superseded: report");
-    // The copy-counter family: the newest mtime wins when the tokens are bare (N) counters.
-    expect(destinationOf.get(4)).toBe("Keep: photo");
-    expect(destinationOf.get(3)).toBe("Superseded: photo");
+    // The highest version token wins (v10 beats v2 — a numeric compare, not a string compare) — and the LATEST GENUINELY STAYS IN PLACE (no plan entry): the technique's contract keeps the keeper where it is and collects only the superseded copies (an entry here once MOVED the keeper into a "Keep:" folder).
+    expect(destinationOf.has(2)).toBe(false);
+    expect(destinationOf.get(0)).toBe("Superseded_ report");
+    expect(destinationOf.get(1)).toBe("Superseded_ report");
+    // The copy-counter family: the newest mtime wins when the tokens are bare (N) counters — the newest STAYS, the older copy collects.
+    expect(destinationOf.has(4)).toBe(false);
+    expect(destinationOf.get(3)).toBe("Superseded_ photo");
     // The unversioned file never joins a family.
     expect(destinationOf.has(5)).toBe(false);
     // The notes name the keep/collect split.

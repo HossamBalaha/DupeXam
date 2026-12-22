@@ -49,7 +49,8 @@ flowchart TB
   subgraph Core[The engine — src/lib/dupexam]
     E1[scanner.ts — enumeration + filters] --> E2[pipeline.ts — the staged hashing]
     E2 --> E3[selector.ts — the 21 strategies]
-    E3 --> E4[executor.ts — dispositions] → R[recovery.ts — the restore engine]
+    E3 --> E4[executor.ts — dispositions]
+    E4 --> R[recovery.ts — the restore engine]
     E5[results.ts — filtering + 8 exporters] --> E4
   end
   IDE --> Core
@@ -98,7 +99,7 @@ flowchart LR
 | Results view modes | 5 (the table, the group cards, the thumbnail gallery, the biggest-wins list, the overview dashboard) |
 | Accessibility switches | 11 |
 | Settings tabs | 10 (Appearance, Accessibility, Interface, Behavior, Performance, Scan, Notifications, Organization, Data, Desktop) |
-| Unit tests | 348 across 34 suites (FIPS 180-4 SHA-256 vectors, CRC32, FNV-1a, the ZIP writer, the scanner, the engine, the release features, utils, the selection operations, the export escaping, the settings contracts, the picker contracts, the regression sets, the folder-grant machinery, the live-scan contracts and the streaming quick-hash scheduler) |
+| Unit tests | 383 across 39 suites (the worker-registration and native-retry contracts joined the set) (FIPS 180-4 SHA-256 vectors, CRC32, FNV-1a, the ZIP writer, the scanner, the engine, the release features, utils, the selection operations, the export escaping, the settings contracts, the picker contracts, the regression sets, the folder-grant machinery, the live-scan contracts and the streaming quick-hash scheduler) |
 
 ## The documentation map
 

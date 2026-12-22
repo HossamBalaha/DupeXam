@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-Every setting, its shape, and its default: 68 keys across the ten tabs (Appearance 5, Accessibility 11, Interface 6, Behavior 3, Performance 9, Scan 13, Organization 9, Notifications 7, Data 5) plus the four desktop-shell rows that persist to dupexam-desktop.json instead. The dialog is a fixed-height vertical rail whose ten tabs pin to the top, with a flat search matching labels, hints, keywords and tab names; the very first run opens on Appearance and later opens restore the last-used tab. Storage is schema v5 under dupexam.settings.v1, deep-merged over defaults with version-checked import, and the themeId + themeMode pair is coherent by construction.
+Every setting, its shape, and its default: 68 keys across the ten tabs (Appearance 5, Accessibility 11, Interface 7, Behavior 3, Performance 9, Scan 13, Organization 9, Notifications 7, Logs 3, Data 1) plus the four desktop-shell rows that persist to dupexam-desktop.json instead. The dialog is a fixed-height vertical rail whose ten tabs pin to the top, with a flat search matching labels, hints, keywords and tab names; the very first run opens on Appearance and later opens restore the last-used tab. Storage is schema v5 under dupexam.settings.v1, deep-merged over defaults with version-checked import, and the themeId + themeMode pair is coherent by construction.
 ```
 
 {guilabel} Every setting, its shape, and its default — persisted instantly in `localStorage` under the key `dupexam.settings.v1` (schema v5, deep-merged over defaults; an older file imports with a version warning and the missing sections fill from defaults).
@@ -33,7 +33,7 @@ flowchart TD
     S[The flat search strip<br/>matches label + hint + keywords + tab name] -- a result clicked --> J[The jump: switch the tab,<br/>scroll the row in, ring it for 2 s]
     S -- no query --> R[The vertical rail: 10 tab rows,<br/>active tab = the accent left border]
     R --> C[The content column — the ONLY<br/>scrollable region, with jump chips per section]
-    C --> FT[The footer: Export / Import / Reset left,<br/>Save (Ctrl+Enter) right — every change persists instantly]
+    C --> FT["The footer: Export / Import / Reset left,<br/>Save (Ctrl+Enter) right — every change persists instantly"]
     style A fill:#059669,color:#fff
     style J fill:#059669,color:#fff
 ```
@@ -71,7 +71,7 @@ The theme pair (`themeId` + `themeMode`) is **coherent by construction**: pickin
 | Key | Shape | Default |
 | --- | --- | --- |
 | `ui.menuTooltips` | boolean (the menubar trigger title hints) | `false` |
-| `ui.hintTooltips` | boolean (the toolbar hover cards and menu-item titles) | `true` |
+| `ui.hintTooltips` | boolean — gates EVERY tooltip surface in the workbench through ONE styled layer: the duplicate rows' and gallery tiles' path cards, the toolbar hints, the criteria "?" cards, the badges and the menu-item titles all render through the app's own themed card (a native OS tooltip never shows while it is on; the menu bar's right-cluster hints follow the same switch) | `true` |
 | `ui.interfaceLocale` | `en` / `es` / `fr` / `de` — the interface language pack (the menubar, the sidebar and the dialog titles render in this locale) | `en` |
 | `ui.clipboardCapacity` | 5 / 10 / 25 | `10` |
 | `ui.confirmLogClear` | boolean (a confirmation before the log clears) | `true` |
@@ -115,6 +115,7 @@ The theme pair (`themeId` + `themeMode`) is **coherent by construction**: pickin
 | `scan.defaultIncludes` | Glob (empty = everything) | `` (empty) |
 | `scan.zipDeflate` | boolean — DEFLATE the copy-export ZIP through the browser's CompressionStream when available; store-only otherwise | `false` |
 | `scan.dryRunDefault` | boolean — the disposition wizards open with the dry-run toggle pre-checked | `false` |
+| `scan.ephemeralScan` | boolean — skip every persistent write a scan causes: no digest-cache entries, no checkpoints, no session snapshots (the scan itself still works over the granted roots; nothing about the tree is remembered afterwards) | `false` |
 
 ## Organization (the Smart Organizer tab)
 
@@ -154,7 +155,11 @@ The full technique-by-technique math (what each threshold means and how it gates
 | `logs.maxEntries` | Ring-buffer capacity (resizes the live ring immediately) | `5000` |
 | `logs.autoscroll` | boolean | `true` |
 
-The Data tab carries the Log section (the level floor, the ring-buffer capacity, autoscroll — the table above) and the History section (the operation-history record count, pointing at Tools ▸ Operation history — the records live in IndexedDB on this machine). The Export / Import / Reset actions are not part of the Data tab — they live in the dialog FOOTER, on the left beside the Save button, where they stay reachable from every tab.
+The Data tab carries the Log section (the level floor, the ring-buffer capacity, autoscroll — the table above), the History section (the operation-history record count, pointing at Tools ▸ Operation history — the records live in IndexedDB on this machine) and the Integrations section — the loopback scan-summary webhook row below (the search index pointed at this row before it existed; it renders now). The Export / Import / Reset actions are not part of the Data tab — they live in the dialog FOOTER, on the left beside the Save button, where they stay reachable from every tab.
+
+| Key | Shape | Default |
+| --- | --- | --- |
+| `integrations.webhookUrl` | Loopback URL string — one optional POST of the scan summary to a home-lab dashboard when a scan completes (desktop build only; empty = Off; only `http://127.0.0.1`, `http://localhost` or `http://[::1]` URLs are accepted, re-verified at post time — a remote endpoint is refused in the main process, so the summary never leaves the machine) | `` (empty) |
 
 ## Desktop (the shell tab)
 

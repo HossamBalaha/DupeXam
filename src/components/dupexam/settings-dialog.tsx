@@ -366,6 +366,25 @@ function NumberField({ value, min, max, decimals, onCommit, ariaLabel, className
   );
 }
 
+/** The committed-on-blur TEXT field (the string twin of the numeric field): typing edits a local draft; the value persists when the field blurs or Enter confirms, and Escape snaps the draft back to the stored value (a mid-typing settings save never rewrites the field under the user's fingers). */
+function TextField({ value, placeholder, onCommit, ariaLabel, className }: { value: string; placeholder?: string; onCommit(value: string): void; ariaLabel: string; className?: string }) {
+  // The local draft (keeps the typed text until the commit).
+  const [draft, setDraft] = React.useState(value);
+  // The external-value sync (a settings import or another surface changing the value refreshes the draft).
+  React.useEffect(() => {
+    setDraft(value);
+  }, [value]);
+  // The commit: trim + persist (an empty draft persists as the empty string — the "off" contract the consumer reads).
+  const commit = () => {
+    const trimmed = draft.trim();
+    onCommit(trimmed);
+    setDraft(trimmed);
+  };
+  return (
+    <Input type="text" value={draft} placeholder={placeholder} onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } if (event.key === "Escape") { event.stopPropagation(); setDraft(value); } }} className={className} aria-label={ariaLabel} />
+  );
+}
+
 export function SettingsDialog() {
   // The state + actions.
   const ide = useIde();
@@ -706,7 +725,7 @@ export function SettingsDialog() {
  )}
             </div>
  ) : (
-            <Tabs value={tab} onValueChange={(value) => switchTab(value as Tab)} className="flex min-h-0 flex-1 flex-row flex-1 gap-0">
+            <Tabs value={tab} onValueChange={(value) => switchTab(value as Tab)} className="flex min-h-0 flex-1 flex-row gap-0">
               {/* The vertical rail (the accent left border on the active row, full-height border-r — the sidebar and the content area share the same background and radius). */}
               {/* The rail collapses to a wrapping chip row below sm (a fixed 224px rail once left ~70px of content width on a 375px phone — every control overflowed to an unreachable horizontal scroll). */}
               <TabsList className="flex w-full shrink-0 flex-wrap items-start justify-start gap-1 self-stretch border-b bg-transparent p-2 sm:w-56 sm:flex-nowrap sm:flex-col sm:border-b-0 sm:border-r">
@@ -937,7 +956,7 @@ export function SettingsDialog() {
                       </Row>
                       <Row id="setting-row-perceptual-bias" label="Perceptual bias" hint="The similar-matching blend: 0 leans on name/size metadata, 50 is the default, 100 lets the image dHash signal dominate (text corpora keep a metadata floor — the blend never collapses to pixels alone; applies to the NEXT scan, clamped on write)" keywords="perceptual bias dhash image visual weight slider similar blend">
                         <div className="flex items-center gap-3">
-                          <input type="range" min={0} max={100} step={5} value={settings.scan.perceptualBias} aria-label="Perceptual bias (0 metadata, 100 pixels)" className="h-8 w-36 accent-[var(--accent)]" onChange={(event) => ide.UpdateSettings({ scan: { ...settings.scan, perceptualBias: Number(event.currentTarget.value) } })} />
+                          <input type="range" min={0} max={100} step={5} value={settings.scan.perceptualBias} aria-label="Perceptual bias (0 metadata, 100 pixels)" className="h-8 w-36 accent-[var(--primary)]" onChange={(event) => ide.UpdateSettings({ scan: { ...settings.scan, perceptualBias: Number(event.currentTarget.value) } })} />
                           <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]" aria-hidden="true">{settings.scan.perceptualBias}</span>
                         </div>
                       </Row>
@@ -1032,6 +1051,12 @@ export function SettingsDialog() {
                     <Section id="data-sec-history" title="History">
                       <Row id="setting-row-history" label="Operation history" hint="Move/Trash/Delete/Restore records live in IndexedDB on this machine" keywords="operations history audit indexeddb">
                         <span className="text-xs text-[var(--text-muted)]">{ide.operations.length.toLocaleString()} records — see Tools ▸ Operation history</span>
+                      </Row>
+                    </Section>
+                    <Section id="data-sec-integrations" title="Integrations">
+                      {/* The loopback scan-summary webhook — the row the search index always pointed at but the tab never rendered (a search hit jumped to a row that did not exist, and the schema's knob was unreachable from the UI). The field commits on blur/Enter; an empty value never posts anything. */}
+                      <Row id="setting-row-webhook-url" label="Scan-summary webhook" hint="One loopback POST of the scan summary when a scan completes — desktop build only; empty (Off) never posts. Only http://127.0.0.1, http://localhost or http://[::1] URLs are accepted, verified at post time — a remote endpoint is refused in the main process, so the summary never leaves the machine" keywords="webhook dashboard home-lab integration loopback scan summary post">
+                        <TextField value={settings.integrations.webhookUrl} placeholder="http://localhost:9090/scan-summary (empty = Off)" onCommit={(value) => ide.UpdateSettings({ integrations: { ...settings.integrations, webhookUrl: value } })} ariaLabel="Scan-summary webhook URL (loopback only)" className="h-8 w-72 font-mono text-xs" />
                       </Row>
                     </Section>
                   </TabsContent>

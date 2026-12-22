@@ -1,5 +1,6 @@
 /** The standalone export formats: the interactive HTML report (openable in ANY browser with no app, no network — the styles and the fold/unfold logic inline, the data inline as JSON) and the SQLite export (a real .sqlite file the user queries with any SQL client — the table set carries the full scan metadata: files, groups, digests). Both builders are pure functions over the scan's records; the download lands through the app's ordinary save flow. */
 import type { DuplicateGroup, FileRecord, ScanRoot } from "./types";
+import { APP_NAME, APP_VERSION } from "./config";
 import { FormatBytes } from "./utils";
 
 /** The report's input (one scan's findings — the same shape the Results tab renders). */
@@ -79,8 +80,8 @@ footer{margin-top:20px;color:#8b949e;font-size:11px;border-top:1px solid #30363d
 </div>
 <input id="q" type="search" placeholder="Filter the groups by any file path fragment…" aria-label="Filter the groups by path">
 <div id="rows">${rows || "<p>No duplicate groups were found in this scan.</p>"}</div>
-<footer>Exported from DupeXam 0.3.0 — a local-first, no-network workbench. The data island below holds the full scan (open the page source to read it as JSON).</footer>
-<script type="application/json" id="data">${EscapeHtml(dataJson)}</script>
+<footer>Exported from ${APP_NAME} ${APP_VERSION} — a local-first, no-network workbench. The data island below holds the full scan (open the page source to read it as JSON).</footer>
+  <script type="application/json" id="data">${EscapeHtml(dataJson)}</script>
 <script>
 (function(){
   // The filter (the input's value lowercases against every group's member paths).

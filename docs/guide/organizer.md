@@ -20,8 +20,13 @@ moves**, so Organize ▸ **Undo last organization** replays the exact original p
    mirrored: the phase chips Enumerating → Reading samples → Building the plan, the enumerated
    file/byte counts, the sample-read progress bar, the failure board, the lane figure and the
    running clock, plus the "Reading <file>" right-now line). **Pause** parks the analysis between
-   files, **Resume** continues exactly where it parked, and **Cancel** settles honestly at the
-   next checkpoint — the scan's own control contract, uniform across both engines. A re-analyze
+   files, **Resume** continues exactly where it parked — and re-verifies the tree first: a root that
+   left the Sources sidebar, a granted folder that vanished on disk or sampled enumerated files that
+   disappeared while the analysis sat parked stop it automatically (the toast names exactly what
+   changed; re-analyze for a fresh enumeration) instead of resuming onto a stale world — and
+   **Cancel** settles honestly at the next checkpoint (the enumeration walk itself honors it too:
+   a cancelled walk is a cancelled analysis, never a plan over half a folder). The scan's own
+   control contract, uniform across both engines. A re-analyze
    RESETS the previous analysis and CLOSES its cluster preview (the note under the buttons says
    so); the fresh analysis reopens the preview automatically the moment it lands (`Ctrl+4`):
    every cluster a card, every file listed, exactly like the Results tab — you see what is
@@ -148,7 +153,7 @@ flowchart TB
   A["Organize ▸ The Smart Organizer…<br/>(the closable third tab, Ctrl+3)"] --> B[Grant the folder<br/>the scan-side grants]
   B --> C{Does the technique<br/>read bytes?}
   C -- No --> P
-  C -- Yes --> F[The fingerprint pass<br/>1-32 worker lanes<br/>8 KB head sample (the Content sample budget setting, 2-64 KB) per file]
+  C -- Yes --> F["The fingerprint pass<br/>1-32 worker lanes<br/>8 KB head sample (the Content sample budget setting, 2-64 KB) per file"]
   F --> P[BuildOrganizePlan<br/>the deterministic clustering]
   P --> Q["The cluster preview tab opens<br/>(the closable fourth tab, Ctrl+4)<br/>every cluster carded, every file listed"]
   Q --> R{Dry run?}

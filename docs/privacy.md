@@ -2,7 +2,7 @@
 
 ```{admonition} TL;DR
 :class: tip
-DupeXam is local-first: this page documents what never leaves your machine — file contents (hashed in Web Workers), paths and metadata (page memory, localStorage, IndexedDB), logs and recovery manifests (folders you picked), and crash details (the in-app log view, with no telemetry, analytics or crash reporter). The application is fully self-contained with no CDN, fonts, or network calls, and the CSP blocks every outbound connect source except the page's own origin. The six-row data table maps every byte to its location with an 'ever uploaded' column that reads No throughout, and the clearing section names the three real reset surfaces — the operation-history CSV export, the Settings footer Reset, and the browser's site-data clearing.
+DupeXam is local-first: this page documents what never leaves your machine — file contents (hashed in Web Workers), paths and metadata (page memory, localStorage, IndexedDB), logs and recovery manifests (folders you picked), and crash details (the in-app log view, with no telemetry, analytics or crash reporter). The application is fully self-contained with no CDN, fonts, or network calls, and the CSP blocks every outbound connect source except the page's own origin. The data table maps every byte to its location with an 'ever uploaded' column that reads No throughout, and the clearing section names the three real reset surfaces — the operation-history CSV export, the Settings footer Reset, and the browser's site-data clearing.
 ```
 
 {guilabel} DupeXam is local-first: no file, hash, path, or log ever leaves your machine.
@@ -43,6 +43,40 @@ flowchart LR
 ```
 
 The red node is the point: no arrow reaches it. The CSP header blocks every outbound connect source except the page's own origin, so the diagram is enforced by the browser, not by promise.
+
+## The storage map
+
+The same inventory grouped by surface instead of by data type — every arrow points down into one machine, and nothing points out of it:
+
+```{mermaid}
+flowchart TB
+    LS["localStorage<br/>settings / scan criteria / layouts"] --> M["Your machine — the only place data lives"]
+    IDB["IndexedDB<br/>sessions / the digest cache / recovery backups / operation records"] --> M
+    D["Disk — only the .recovery manifests + the files you dispose,<br/>written through the dispositions you confirm"] --> M
+    style M fill:#059669,color:#fff
+```
+
+The disk surface stays the narrowest of the three: the app writes to your folders only through a disposition you confirmed, and the only files it creates for itself are the checksummed `.recovery` manifests beside the moved data.
+
+### Every storage surface and what it holds
+
+| Surface | What it holds | What empties it |
+| --- | --- | --- |
+| `localStorage` | Settings, scan criteria, layouts, presets (the `dupexam.*` keys) | The browser's site-data clearing, or the Settings footer's Reset |
+| IndexedDB (`DupeXam`) | Sessions, the digest cache, recovery backups (manifest copies), operation records, scan checkpoints | The browser's site-data clearing |
+| Disk — the `.recovery` manifests | The checksummed manifests written beside the data they guard | You — they are ordinary files, kept until you delete them |
+| The OS trash | Duplicates you trash through the desktop build, until the OS empties it | You, or the OS trash schedule |
+| Browser downloads | The CSV/JSON/TXT exports and the settings JSON you export; the installers you fetch from the download hub | You — ordinary files in your downloads folder |
+
+### Every network request the app can make
+
+| Surface | The requests | The conditions |
+| --- | --- | --- |
+| The workbench (`/ide/`) | None | The engine makes zero requests — scanning, hashing, selection and every disposition run locally |
+| The desktop build | None from the engine, plus the loopback-only scan-summary webhook, plus the update check | The webhook ships empty and the main process refuses any non-loopback URL; the update check is the one you trigger yourself, against the GitHub Releases feed |
+| The hosted site | The consent-gated GTM tag on the marketing pages, plus the GitHub Releases API on the download page | The tag loads only after an explicit Allow on the banner; the Releases API powers the download page's version and checksum display |
+
+The engine's zero is structural, not configured away: the site surfaces carry the two enumerated exceptions above and nothing else, which is the split [security](./security.md) documents at the CSP level.
 
 ## Clearing data
 

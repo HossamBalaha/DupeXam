@@ -1722,18 +1722,20 @@ export const SimilarAnalyzer = {
       }
       union(A, B);
     });
-    // The cluster assembly (members + their best pairwise scores per cluster).
-    const clusters = new Map<number, number[]>();
+    // The cluster assembly (members + their best pairwise scores per cluster — a SET per cluster: the old `list.includes` probe made assembly O(pairs × members), up to ~4 billion comparisons against the 2,000,000-pair budget, the exact freeze class the adjacent comment claims was fixed).
+    const clusters = new Map<number, { Members: number[]; Seen: Set<number> }>();
     pairs.forEach(({ A, B }) => {
       const root = find(A);
-      const list = clusters.get(root) ?? [];
-      if (!list.includes(A)) {
-        list.push(A);
+      const bucket = clusters.get(root) ?? { Members: [], Seen: new Set<number>() };
+      if (!bucket.Seen.has(A)) {
+        bucket.Seen.add(A);
+        bucket.Members.push(A);
       }
-      if (!list.includes(B)) {
-        list.push(B);
+      if (!bucket.Seen.has(B)) {
+        bucket.Seen.add(B);
+        bucket.Members.push(B);
       }
-      clusters.set(root, list);
+      clusters.set(root, bucket);
     });
     // The per-cluster best score, REUSED from the already-computed pair list (an O(pairs) lookup — the old O(m²) rescore pass could freeze the tab on a chain-linked giant cluster exactly where the pair budget was meant to prevent it).
     const bestByRoot = new Map<number, number>();
@@ -1744,7 +1746,9 @@ export const SimilarAnalyzer = {
     // The group records (each cluster's score = its best pairwise score; wasted = the smallest member).
     const groups: DuplicateGroup[] = [];
     let groupIdx = 1_000_000;
-    clusters.forEach((members, root) => {
+    clusters.forEach((bucket, root) => {
+      // The cluster's member list (the set was the dedupe probe; the array is the member order).
+      const members = bucket.Members;
       // The cluster's best pairwise score from the pair index (the perceptual component included, matching the pair-scan blend).
       const best = bestByRoot.get(root) ?? 0;
       // The smallest-member walk (a LOOP, never the spread — a union-find cluster above the engine's ~65k argument ceiling used to throw RangeError and kill the whole similar pass; the loop is O(n) regardless of the cluster's size).

@@ -33,16 +33,23 @@ jobs:
         run: bun run check:changelog
       - name: Smoke the production server
         run: |
-          bun run start &
+          PORT=3458 bun run start &
           SERVER_PID=$!
           for i in $(seq 1 30); do
             if curl -s -o /dev/null -w "%{http_code}" http://localhost:3458/ | grep -q 200; then
               echo "The production server answered HTTP 200."
-              kill $SERVER_PID
-              exit 0
+              break
             fi
             sleep 1
           done
-          echo "The production server did not answer within 30 seconds."
+          # The worker-asset probe (the app loads its hash/GPU/organizer lanes from public/workers/*.worker.js — a routing or basePath regression that 404s all three would otherwise ship green).
+          for worker in hash gpu organizer; do
+            if ! curl -s -o /dev/null -w "%{http_code}" "http://localhost:3458/workers/${worker}.worker.js" | grep -q 200; then
+              echo "The ${worker}.worker.js asset did not answer HTTP 200."
+              kill $SERVER_PID
+              exit 1
+            fi
+          done
+          echo "The production server and all three worker assets answered HTTP 200."
           kill $SERVER_PID
-          exit 1
+          exit 0

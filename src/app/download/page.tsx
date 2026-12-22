@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Apple, ChevronDown, Download, ExternalLink, Laptop, Monitor, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
+import { Apple, ChevronDown, Download, ExternalLink, Laptop, Monitor, ShieldCheck, Terminal } from "lucide-react";
 import packageJson from "../../../package.json";
 import { SiteShell, SITE_LINKS } from "@/components/site/site-shell";
+import { ReleaseSourceLine } from "@/components/site/release-recheck";
 
 /**
  * The DESKTOP DOWNLOAD HUB — the public page for the Electron builds of DupeXam,
@@ -359,21 +360,8 @@ export default async function DownloadPage() {
             <Download className="size-3.5" aria-hidden="true" />
             v{resolved.Version} — Windows, macOS and Linux{released ? ` · released ${released}` : ""}
           </span>
-          {/* The honest source line: where this version number came from — the live GitHub answer, or this build's own version because GitHub was unreachable. */}
-          <p className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
-            <RefreshCw className="size-3" aria-hidden="true" />
-            {resolved.FromGitHub ? (
-              <>This is the latest published release as resolved from GitHub (the static site captures it at build time and re-resolves on every deploy; the self-hosted server build re-asks hourly). A newer release appears here automatically.</>
-            ) : (
-              <>
-                GitHub could not be reached from this server, so this page lists the version it was built with — the{" "}
-                <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-400">
-                  Releases page
-                </a>{" "}
-                always carries the true latest.
-              </>
-            )}
-          </p>
+          {/* The honest source line: where this version number came from — the live GitHub answer, or this build's own version because GitHub was unreachable. The refresh icon is a REAL button (client-side): a click re-asks GitHub from the browser and prints the answer inline; the icon sits INLINE with the sentence (the old flex row stranded it alone on its own line whenever the text wrapped). */}
+          <ReleaseSourceLine pageVersion={resolved.Version} pageTag={resolved.Tag} fromGitHub={resolved.FromGitHub} />
           <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">DupeXam on your desktop</h1>
           <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-muted-foreground">
             The same workbench as the browser tab, wrapped in an Electron window: full folder grants through the native

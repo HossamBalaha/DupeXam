@@ -30,11 +30,13 @@ export interface CompiledFilters {
 /** The scanner module — a stateless service over the caller-owned arrays. */
 export const Scanner = {
   /** Enumerate every root's files into the target array (depth-first, batched, provider-agnostic; the root index is computed ONCE per root — no per-file indexOf O(n²) walk). The optional onWait hook receives the pause-park promise — the caller resolves it early on resume/cancel so a paused scan wakes immediately, not on the next 66ms tick). The optional onBatch hook fires at every batch yield with the batch's index range (start, count) — the enumeration-overlap quick scheduler feeds on it, so quick hashing runs WHILE the walk still enumerates. */
-  async Run(roots: ScanRoot[], files: FileRecord[], criteria: ScanCriteria, onProgress: (seen: number, bytes: number) => void, shouldAbort: () => boolean, isPaused: () => boolean, batchSize = 2000, onWait?: () => Promise<void>, onBatch?: (start: number, count: number) => void): Promise<boolean> {
+  async Run(roots: ScanRoot[], files: FileRecord[], criteria: ScanCriteria, onProgress: (seen: number, bytes: number, filtered: number) => void, shouldAbort: () => boolean, isPaused: () => boolean, batchSize = 2000, onWait?: () => Promise<void>, onBatch?: (start: number, count: number) => void): Promise<boolean> {
     // The compiled filters.
     const filters = Scanner.BuildFilters(criteria);
     // The running byte total (recomputing per file is O(n^2) on large trees).
     let bytesSeen = 0;
+    // The FILTERED-OUT counter — every entry the walk SAW but the criteria rejected (hidden, zero-byte, size, extension, include/exclude patterns). The scan's "Files seen" line reports the KEPT files, so a tree that stages 69,828 files and keeps 69,500 after the default hidden/.git/node_modules skips needs the 328 named, not silent — the count difference otherwise reads as lost files.
+    let filteredOut = 0;
     // The per-root enumeration (the unified generator: FS-API walk or the input-root staged map).
     for (let rootIdx = 0; rootIdx < roots.length; rootIdx += 1) {
       const root = roots[rootIdx];
@@ -86,10 +88,12 @@ export const Scanner = {
         }
         // The hidden-path pruning for input roots (FS-API roots prune at the dir filter; input roots stage every file up front — one check guarded by the flag itself, never run when SkipHidden is off).
         if (criteria.SkipHidden && grant.Mode === "input" && entry.RelPath.split("/").some((part) => part.startsWith("."))) {
+          filteredOut += 1;
           continue;
         }
         // The file-level filter (size/exts/exclude — the unified Accepts contract).
         if (!filters.Accepts(`${root.Name}/${entry.RelPath}`, entry.RelPath, entry.File.name, entry.File.size, root.Name)) {
+          filteredOut += 1;
           continue;
         }
         // The record push.
@@ -98,11 +102,11 @@ export const Scanner = {
         bytesSeen += entry.File.size;
         // The progress tick (batched per yield, not per file).
         if (files.length % 500 === 0) {
-          onProgress(files.length, bytesSeen);
+          onProgress(files.length, bytesSeen, filteredOut);
         }
         // The batch yield (the onBatch hook rides the same checkpoint — the streaming scheduler receives the batch's index range BEFORE the frame yields, so the overlap hashes while the walk breathes).
         if (files.length % batchSize === 0) {
-          onProgress(files.length, bytesSeen);
+          onProgress(files.length, bytesSeen, filteredOut);
           if (onBatch) {
             onBatch(files.length - batchSize, batchSize);
           }
@@ -123,7 +127,7 @@ export const Scanner = {
         onBatch(files.length - counted, counted);
       }
     }
-    onProgress(files.length, bytesSeen);
+    onProgress(files.length, bytesSeen, filteredOut);
     return true;
   },
 

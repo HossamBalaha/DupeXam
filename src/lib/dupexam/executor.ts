@@ -15,6 +15,21 @@ const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
 /** The native-crypto digest cap default (Settings ▸ Performance ▸ Native hash limit owns the live value). */
 const DEFAULT_NATIVE_LIMIT_BYTES = 32 * 1024 * 1024;
 
+/** True when a native bridge refusal is a RATE LIMIT refusal — the ONE transient class the renderer can wait out (the limiter's sliding window closes after one second, so a paced retry answers a momentary burst instead of failing the file permanently). */
+export function IsRateLimitedRefusal(reason: string | null | undefined): boolean {
+  return typeof reason === "string" && reason.toLowerCase().includes("rate limited");
+}
+
+/** Run one native bridge call with a SINGLE rate-limit retry: a refusal carrying "rate limited" waits out the limiter's one-second sliding window and tries ONCE more (the second refusal settles as a named failure — a permanent backoff loop never lives inside a bulk disposition). Every mutating native call site (move, trash, delete, organize, restore) routes through this, so an over-budget second can no longer mark hundreds of files failed. */
+export async function CallNativeWithRetry<T extends { Ok: boolean; Reason?: string; Skipped?: boolean }>(call: () => Promise<T>): Promise<T> {
+  const first = await call();
+  if (first.Ok || !IsRateLimitedRefusal(first.Reason)) {
+    return first;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  return call();
+}
+
 export interface MoveOptions {
   /** The records to move. */
   Records: FileRecord[];
@@ -697,11 +712,11 @@ export const Executor = {
       }
       options.OnProgress?.(recordIdx + 1, options.Records.length, `${destination.name}/${targetRel}${finalName}`);
     }
-    // The cancelled-move closure: the records the cancel gate never attempted stay in the manifest as Skipped entries (the pre-move crash-marker contract — the final write must name EVERY planned move, not just the processed ones).
+    // The cancelled-move closure: the records the cancel gate never attempted stay in the manifest as Skipped entries (the pre-move crash-marker contract — the final write must name EVERY planned move, not just the processed ones). The attempted set keys by ROOT + PATH — two granted roots sharing a display name (two dropped "backup" folders) produce identical `record.Path` strings, and a path-only key made an un-attempted record in the second root read as attempted, leaving its manifest entry as the pre-move crash marker forever.
     if (cancelled) {
-      const attempted = new Set(entries.map((entry) => entry.OriginalPath));
+      const attempted = new Set(entries.map((entry) => `${entry.OriginalRootName}::${entry.OriginalPath}`));
       for (const record of options.Records) {
-        if (!attempted.has(record.Path)) {
+        if (!attempted.has(`${options.Roots[record.RootIdx]?.Name ?? ""}::${record.Path}`)) {
           skippedCount += 1;
           entries.push({ OriginalPath: record.Path, OriginalRootName: options.Roots[record.RootIdx]?.Name ?? "", OriginalRelPath: record.Path.slice((options.Roots[record.RootIdx]?.Name ?? "").length + 1), NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Skipped", Error: "Skipped — the operation was cancelled before this file was attempted.", NewPath: "" });
         }
@@ -933,7 +948,7 @@ export const Executor = {
       // The per-record bridge isolation: an IPC rejection (a dead shell process, a dropped channel) settles THIS record as a failure instead of rejecting the whole loop mid-flight — the browser loop carries the same per-step isolation, and 200 already-moved files once ended with no manifest, no audit and a rejected promise.
       let moveOutcome: { Ok: boolean; FinalName?: string; Reason?: string; Skipped?: boolean };
       try {
-        moveOutcome = await bridge.moveFile(srcPath, destinationPath, `${targetRel}${record.Name}`, options.ConflictPolicy);
+        moveOutcome = await CallNativeWithRetry(() => bridge.moveFile(srcPath, destinationPath, `${targetRel}${record.Name}`, options.ConflictPolicy));
       } catch (bridgeError) {
         moveOutcome = { Ok: false, Reason: `the desktop bridge call failed (${String((bridgeError as Error)?.message ?? bridgeError)})` };
       }
@@ -1027,33 +1042,40 @@ export const Executor = {
     return { OpId: opId, Succeeded: succeeded, Failed: failed, Skipped: skippedCount, SkipReasons: skipReasons, MovedChanged: movedChanged, ManifestOk: manifestOk, Cancelled: cancelled, SucceededPaths: succeededPaths, VanishedPaths: vanishedPaths };
   },
 
-  /** The desktop-bridge OS-trash probe: the Electron shell exposes window.dupexamDesktop.trashFile — the OS trash (Finder/Explorer/Trash) replaces the .dupexam-trash folder WHENEVER the renderer's File objects resolve to a real OS path through the preload's webUtils bridge (the File.path property was removed in Electron 32, so the old property read always returned undefined; plain browser File objects have no OS path either, so the .dupexam-trash fallback is the honest expectation there). */
-  async TrashToOs(record: FileRecord, roots: ScanRoot[]): Promise<boolean> {
+  /** The desktop-bridge OS-trash probe: the Electron shell exposes window.dupexamDesktop.trashFile — the OS trash (Finder/Explorer/Trash) replaces the .dupexam-trash folder WHENEVER the renderer's File objects resolve to a real OS path through the preload's webUtils bridge (the File.path property was removed in Electron 32, so the old property read always returned undefined; plain browser File objects have no OS path either, so the .dupexam-trash fallback is the honest expectation there). The outcome carries the typed refusal reason — null means "the bridge itself could not be reached for this file" (the loop renders its own line for that case). */
+  async TrashToOs(record: FileRecord, roots: ScanRoot[]): Promise<{ Ok: boolean; Reason?: string } | null> {
     // The bridge probe (absent in the plain browser — the .dupexam-trash path runs there).
-    const bridge = (globalThis as unknown as { dupexamDesktop?: { trashFile?(path: string): Promise<boolean>; resolveOsPath?(file: File): string } }).dupexamDesktop;
+    const bridge = (globalThis as unknown as { dupexamDesktop?: { trashFile?(path: string): Promise<{ Ok: boolean; Reason?: string }>; resolveOsPath?(file: File): string } }).dupexamDesktop;
     if (!bridge?.trashFile) {
-      return false;
+      return null;
     }
     try {
-      // The OS path resolution through the preload's webUtils bridge (the supported Electron 32+ path resolver).
+      // The OS path resolution through the preload's webUtils bridge (the supported Electron 32+ path resolver). The ROOT's own stamped OsPath resolves FIRST — a drag-granted FS-API root carries an OsPath but its File objects resolve no OS path through webUtils, so the File-only resolution made every OS trash on such a root fail with "the disk location could not be resolved" while Move and Delete (which try OsPath first) succeeded over the same root.
       const root = roots[record.RootIdx];
       const rel = root ? record.Path.slice(root.Name.length + 1) : "";
-      const file = root?.Granted ? await root.Granted.GetFile(rel) : null;
-      if (!file || !bridge.resolveOsPath) {
-        return false;
+      let osPath: string | null = null;
+      if (root?.Granted?.OsPath) {
+        osPath = `${root.Granted.OsPath}/${rel}`;
       }
-      const osPath = bridge.resolveOsPath(file);
       if (!osPath) {
-        return false;
+        const file = root?.Granted ? await root.Granted.GetFile(rel) : null;
+        if (file && bridge.resolveOsPath) {
+          osPath = bridge.resolveOsPath(file);
+        }
       }
-      return await bridge.trashFile(osPath);
-    } catch {
-      return false;
+      if (!osPath) {
+        return null;
+      }
+      // The narrowed capture (the retry closure loses the optional-chain narrowing).
+      const trashFileNative = bridge.trashFile;
+      return await CallNativeWithRetry(() => trashFileNative(osPath));
+    } catch (error) {
+      return { Ok: false, Reason: `the OS trash call failed (${String((error as Error)?.message ?? error)})` };
     }
   },
 
   /** Execute the app-trash disposition (NOT recoverable; the desktop build routes to the OS trash when its bridge exists). */
-  async ExecuteTrash(options: TrashOptions): Promise<{ OpId: string; Succeeded: number; Failed: number; Cancelled: boolean; SucceededPaths: string[]; VanishedPaths?: string[]; DryRunLines?: string[] }> {
+  async ExecuteTrash(options: TrashOptions): Promise<{ OpId: string; Succeeded: number; Failed: number; Skipped: number; Cancelled: boolean; SucceededPaths: string[]; VanishedPaths?: string[]; DryRunLines?: string[]; Reason?: string }> {
     // The operation identity.
     const opId = MakeOpId();
     // The dry-run report: the exact trash destinations, rendered without moving anything (the bridge EXISTENCE decides the destination text — never the destructive call itself).
@@ -1067,11 +1089,16 @@ export const Executor = {
         const rel = relFull.includes("/") ? relFull.slice(0, relFull.lastIndexOf("/") + 1) : "";
         return hasOsTrash ? `${record.Path} → the OS trash (the desktop build)` : `${record.Path} → ${options.TrashRoot?.name ?? "(the trash root)"}/.dupexam-trash/${opId}/${rel}${record.Name}`;
       });
-      return { OpId: opId, Succeeded: 0, Failed: 0, Cancelled: false, SucceededPaths: [], DryRunLines: dryRunLines };
+      return { OpId: opId, Succeeded: 0, Failed: 0, Skipped: 0, Cancelled: false, SucceededPaths: [], DryRunLines: dryRunLines };
+    }
+    // The upfront refusal (the same guard ExecuteMove carries): a run with NO OS-trash bridge and NO granted trash root can never trash a single file — failing every record one-by-one with "no trash destination" wasted a full loop and a misleading error list. The refusal names the fix before anything is attempted.
+    if (!GetDesktopBridge()?.trashFile && !options.TrashRoot) {
+      return { OpId: opId, Succeeded: 0, Failed: options.Records.length, Skipped: 0, Cancelled: false, SucceededPaths: [], VanishedPaths: [], DryRunLines: [], Reason: "the trash needs either the desktop build's OS-trash bridge or a granted trash root — grant a trash folder (or run the desktop build) and retry." };
     }
     // The OS-trash path first (the desktop bridge): the platform trash wins whenever it exists.
     const osTargets = options.Records;
     let succeeded = 0;
+    let skipped = 0;
     let failed = 0;
     let cancelled = false;
     const succeededPaths: string[] = [];
@@ -1095,14 +1122,15 @@ export const Executor = {
         if (osVerify !== "ok") {
           // A changed or vanished file is a deliberate SKIP, never a failure (the same contract the move branches carry — the count must not read as an error when the file simply changed on disk). A VANISHED source means an earlier disposition already took the file — the line names the stale row and the prune set carries it.
           lines.push(`SKIPPED ${record.Path} — ${osVerify === "vanished" ? "the file is already gone from the tree (an earlier move, organization or restore took it); the results row was stale" : "the file changed since the scan"}; it was NOT trashed.`);
+          skipped += 1;
           if (osVerify === "vanished") {
             vanishedPaths.push(record.Path);
           }
           options.OnProgress?.(recordIdx + 1, osTargets.length, osVerify === "vanished" ? "(already gone)" : "(changed)");
           continue;
         }
-        const osOk = await Executor.TrashToOs(record, options.Roots);
-        if (osOk) {
+        const osOutcome = await Executor.TrashToOs(record, options.Roots);
+        if (osOutcome?.Ok) {
           succeeded += 1;
           succeededPaths.push(record.Path);
           lines.push(`OK ${record.Path} → the OS trash`);
@@ -1110,7 +1138,8 @@ export const Executor = {
           continue;
         }
         failed += 1;
-        lines.push(`FAILED ${record.Path} — the OS trash rejected the file (its disk location could not be resolved).`);
+        // The typed refusal carries the ACTUAL cause (a locked file, a vanished path, a rate limit the retry did not outwait) — the old fixed line claimed "its disk location could not be resolved" for every refusal class at once, which named the wrong suspect whenever the location resolved fine.
+        lines.push(`FAILED ${record.Path} — ${osOutcome?.Reason ?? "the file's disk location could not be resolved through the desktop bridge (no OS path for this record)."}`);
         options.OnProgress?.(recordIdx + 1, osTargets.length, "(OS trash refused)");
         continue;
       }
@@ -1136,6 +1165,7 @@ export const Executor = {
       if (browserTrashVerify !== "ok") {
         // A changed or vanished file is a deliberate SKIP, never a failure (the same contract every other disposition branch carries). A VANISHED source names the stale row and joins the prune set.
         lines.push(`SKIPPED ${record.Path} — ${browserTrashVerify === "vanished" ? "the file is already gone from the tree (an earlier disposition took it); the results row was stale" : "the file changed since the scan"}; it was NOT trashed.`);
+        skipped += 1;
         if (browserTrashVerify === "vanished") {
           vanishedPaths.push(record.Path);
         }
@@ -1197,7 +1227,7 @@ export const Executor = {
     } catch {
       // The audit write is best-effort — the files are ALREADY moved/trashed/deleted when it fails; a storage error must not flip the disposition's own outcome (the trash toast stays truthful).
     }
-    return { OpId: opId, Succeeded: succeeded, Failed: failed, Cancelled: cancelled, SucceededPaths: succeededPaths, VanishedPaths: vanishedPaths };
+    return { OpId: opId, Succeeded: succeeded, Failed: failed, Skipped: skipped, Cancelled: cancelled, SucceededPaths: succeededPaths, VanishedPaths: vanishedPaths };
   },
 
   /** Execute the permanent delete disposition (NOT recoverable). */
@@ -1254,13 +1284,16 @@ export const Executor = {
         // The per-record bridge isolation (a rejected IPC once aborted the delete loop mid-flight with no audit record). The SECURE flag routes to the shred bridge first (the overwrite passes, then the unlink); the plain delete stays the default.
         let outcome: { Ok: boolean; Reason?: string };
         try {
-          if (options.Secure && typeof desktopBridge.secureErase === "function") {
-            outcome = await desktopBridge.secureErase(osPath);
+          // The narrowed captures (the retry closures lose the optional-chain narrowing).
+          const secureEraseNative = desktopBridge.secureErase;
+          const deleteFileNative = desktopBridge.deleteFile;
+          if (options.Secure && typeof secureEraseNative === "function") {
+            outcome = await CallNativeWithRetry(() => secureEraseNative(osPath));
           } else if (options.Secure) {
             // The shred was requested but the preload lacks the bridge (an older desktop build) — the honest refusal, never a plain delete masquerading as a shred.
             outcome = { Ok: false, Reason: "the secure-erase bridge is unavailable in this build — update the desktop app, or run the plain delete" };
           } else {
-            outcome = await desktopBridge.deleteFile(osPath);
+            outcome = await CallNativeWithRetry(() => deleteFileNative(osPath));
           }
         } catch (bridgeError) {
           outcome = { Ok: false, Reason: `the desktop bridge call failed (${String((bridgeError as Error)?.message ?? bridgeError)})` };
@@ -1378,9 +1411,11 @@ export const Executor = {
             continue;
           }
           // The ACTUAL-bytes digest (the manifest once stamped the scan-time SHA-256 over whatever bytes landed in the archive — a file edited after the scan shipped a manifest that lied about its own contents). The digest derives from the bytes that are actually zipped; a known FullHash that disagrees marks the entry Failed instead.
+          // THE CHANGE-DETECTION DIGEST READS THE PRE-REDACTION BYTES: the redaction rewrites the member in the archive, so hashing `archiveBytes` (the redacted copy) compared a scan-time hash of the ORIGINAL bytes against a digest of the MASKED bytes — every redacted member that carried a FullHash failed as "the file changed since the scan" although nothing changed. The manifest's Sha256 field keeps carrying the ARCHIVED (possibly redacted) digest so the archive stays self-consistent.
           const actualSha = new Sha256();
-          actualSha.Update(archiveBytes);
+          actualSha.Update(bytes);
           const digestHex = actualSha.Digest();
+          const archivedSha = archiveBytes === bytes ? digestHex : (() => { const archivedHasher = new Sha256(); archivedHasher.Update(archiveBytes); return archivedHasher.Digest(); })();
           const recordedSha = record.FullHash ?? "";
           if (recordedSha && recordedSha !== digestHex) {
             failed += 1;
@@ -1390,7 +1425,7 @@ export const Executor = {
           budgetUsed += bytes.byteLength;
           members.push({ Path: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Data: archiveBytes, Deflate: options.Deflate });
           succeeded += 1;
-          entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Size: bytes.byteLength, Sha256: digestHex, Mtime: record.Mtime, Status: "OK", Error: "", NewPath: `ZIP ${opId}: files/${root?.Name ?? "root"}/${rel}` });
+          entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: `${opId}/files/${root?.Name ?? "root"}/${rel}`, Size: bytes.byteLength, Sha256: archivedSha, Mtime: record.Mtime, Status: "OK", Error: "", NewPath: `ZIP ${opId}: files/${root?.Name ?? "root"}/${rel}` });
         } catch {
           failed += 1;
           entries.push({ OriginalPath: record.Path, OriginalRootName: root?.Name ?? "", OriginalRelPath: rel, NewRelPath: "", Size: record.Size, Sha256: record.FullHash ?? "", Mtime: record.Mtime, Status: "Failed", Error: "The copy could not be read for the archive.", NewPath: "" });

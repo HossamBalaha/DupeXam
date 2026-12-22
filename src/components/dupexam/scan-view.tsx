@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { ArrowDown, ArrowUp, CalendarRange, ChevronDown, ClipboardCopy, CircleStop, Cpu, Database, Eraser, EyeOff, FileSearch, Files, FileX2, FolderPlus, Gauge, HardDrive, ListFilter, Loader2, Monitor, Package, Play, Plus, Ruler, RotateCw, Scale, ScanSearch, Sparkles, Timer, Trash2, ExternalLink } from "lucide-react";
+import {Pause,  ArrowDown, ArrowUp, CalendarRange, ChevronDown, ClipboardCopy, Cpu, Database, Eraser, EyeOff, FileSearch, Files, FileX2, FolderPlus, Gauge, HardDrive, ListFilter, Loader2, Monitor, Package, Play, Plus, Ruler, RotateCw, Scale, ScanSearch, Sparkles, Timer, Trash2, ExternalLink } from "lucide-react";
 import { HintProvider } from "@/components/dupexam/hint";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { UseString } from "@/lib/dupexam/strings";
@@ -546,7 +546,7 @@ export function ScanView() {
         <div className="mx-3 mt-2 rounded border border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_8%,transparent)] px-2.5 py-2 text-[11px]">
           <div className="mb-1 font-medium">Saved grants from your last session:</div>
           <div className="flex flex-wrap gap-1.5">
-            {ide.sessionRootNames.slice(0, 6).map((name) => (
+            {ide.sessionRootNames.map((name) => (
               <span key={name} className="flex max-w-full min-w-0 flex-wrap items-start gap-1 rounded border bg-[var(--surface)] px-1.5 py-0.5">
                 <button type="button" onClick={() => void ide.RestoreSessionRoot(name)} className="min-w-0 max-w-full break-all text-left font-mono text-[10px] leading-relaxed text-[var(--primary)] hover:underline" title={`Restore the saved grant for ${name}`}>
                   {name}
@@ -640,7 +640,7 @@ export function ScanView() {
                 <ContextMenuItem onSelect={() => ide.ReorderRoots(idx, Math.min(ide.roots.length - 1, idx + 1))} disabled={scanning || idx === ide.roots.length - 1} title="Lower this root below its siblings in the priority order">
                   <ArrowDown className="size-4" /> Lower the priority
                 </ContextMenuItem>
-                <ContextMenuItem onSelect={() => ide.UpdateCriteria({ Exclude: `${ide.criteria.Exclude ? `${ide.criteria.Exclude},` : ""}${root.Name}` })} disabled={scanning} title={`Adds ${root.Name} to the exclude pattern — the next scan skips the whole root (and any same-named folder under other roots)`}>
+                <ContextMenuItem onSelect={() => { const already = ide.criteria.Exclude.split(",").map((token) => token.trim()).filter(Boolean).includes(root.Name); if (already) { ide.Toast(`${root.Name} is already in the exclude pattern — nothing to add.`, "info", "Already excluded"); return; } ide.UpdateCriteria({ Exclude: `${ide.criteria.Exclude ? `${ide.criteria.Exclude},` : ""}${root.Name}` }); }} disabled={scanning} title={`Adds ${root.Name} to the exclude pattern — the next scan skips the whole root (and any same-named folder under other roots)`}>
                   <FolderPlus className="size-4" /> Exclude this root next scan
                 </ContextMenuItem>
                 <ContextMenuSeparator />
@@ -1099,7 +1099,7 @@ export function ScanSurface() {
     // The idle guidance state.
     if (!scanning && !ide.progress) {
       return (
-        <div className="flex h-full items-center justify-center p-6" data-tutorial="scan-surface" onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) { setDropActive(false); } }} onDrop={(event) => { setDropActive(false); void GrantDrop(ide, event); }}>
+        <div className="flex h-full items-center justify-center p-6" data-tutorial="scan-surface" onDragOver={(event) => { if (!event.dataTransfer.types.includes("Files")) { return; } event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) { setDropActive(false); } }} onDrop={(event) => { setDropActive(false); if (!event.dataTransfer.types.includes("Files")) { return; } void GrantDrop(ide, event); }}>
           <div className={`w-full max-w-xl rounded ${dropActive ? "border-2 border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_6%,transparent)]" : ""}`}>
             <h2 className="text-base font-semibold">{ide.roots.length === 0 ? "Grant a folder to start" : "Ready to scan"}</h2>
             <p className="mt-1 text-sm leading-relaxed text-[var(--text-muted)]">
@@ -1128,7 +1128,7 @@ export function ScanSurface() {
     }
     // The live pipeline measurements: the HOT counters (files seen, stage done/total pairs, the byte figures, the lane count) come from the EXTERNAL store — this card re-renders on every tick while the rest of the IDE stands still. The paused flag rides the context (it changes on click, not on tick).
     const live = liveStats;
-    const scan = { ...ide.scan, FilesSeen: live.FilesSeen, BytesSeen: live.BytesSeen, Rate: live.Rate, QuickDone: live.QuickDone, QuickTotal: live.QuickTotal, FastDone: live.FastDone, FastTotal: live.FastTotal, FullDone: live.FullDone, FullTotal: live.FullTotal, VerifyDone: live.VerifyDone, VerifyTotal: live.VerifyTotal, BytesHashed: live.BytesHashed, Candidates: live.Candidates, PreMatches: live.PreMatches, GroupsFound: live.GroupsFound, DuplicateFiles: live.DuplicateFiles, WastedLive: live.WastedLive, CacheHits: live.CacheHits, CacheFiles: live.CacheFiles, CacheBytes: live.CacheBytes, StartedAt: live.StartedAt, StageStartedAt: live.StageStartedAt };
+    const scan = { ...ide.scan, FilesSeen: live.FilesSeen, FilesFiltered: live.FilesFiltered, BytesSeen: live.BytesSeen, Rate: live.Rate, QuickDone: live.QuickDone, QuickTotal: live.QuickTotal, FastDone: live.FastDone, FastTotal: live.FastTotal, FullDone: live.FullDone, FullTotal: live.FullTotal, VerifyDone: live.VerifyDone, VerifyTotal: live.VerifyTotal, BytesHashed: live.BytesHashed, Candidates: live.Candidates, PreMatches: live.PreMatches, GroupsFound: live.GroupsFound, DuplicateFiles: live.DuplicateFiles, WastedLive: live.WastedLive, CacheHits: live.CacheHits, CacheFiles: live.CacheFiles, CacheBytes: live.CacheBytes, StartedAt: live.StartedAt, StageStartedAt: live.StageStartedAt };
     const elapsedMs = scan.StartedAt > 0 && now > 0 ? now - scan.StartedAt : 0;
     const stageElapsedMs = scan.StageStartedAt > 0 && now > 0 ? now - scan.StageStartedAt : 0;
     const totalEtaMs = live.ProgressRatio > 0.05 && elapsedMs > 0 ? ((1 - live.ProgressRatio) / Math.max(0.0001, live.ProgressRatio)) * elapsedMs : null;
@@ -1190,6 +1190,7 @@ export function ScanSurface() {
                 {stats.Enumeration && (
                   <StatCard title="Enumerated files" icon={<Files className="size-3" aria-hidden="true" />}>
                     <StatRow label="Files seen" value={scan.FilesSeen.toLocaleString()} title="The files the walker accepted so far (after the size, extension, exclude and hidden filters)" />
+                    <StatRow label="Filtered by criteria" value={scan.FilesFiltered > 0 ? scan.FilesFiltered.toLocaleString() : "—"} title="The files the walker SAW but the criteria rejected — hidden dot-files and folders, zero-byte files, size bounds, the extension allow-list and the exclude patterns. Root chips and drop toasts stage the RAW count, so this row explains the difference (a tree staging 69,828 files with 69,500 kept is 328 filtered here, not 328 lost)." />
                     <StatRow label="Bytes seen" value={FormatBytes(scan.BytesSeen)} title="The summed size of the enumerated files" />
                     <StatRow label="Walk rate" value={`${Math.round(scan.Rate).toLocaleString()} files/s`} title="The enumeration rate (files per second since the scan started)" />
                     <StatRow label="Pre-hashed in walk" value={live.StreamedQuick > 0 ? `${live.StreamedQuick.toLocaleString()} checksums` : "—"} title="The quick checksums the enumeration OVERLAP hashed while the walk still ran (Settings ▸ Performance ▸ Overlap hashing) — the quick stage starts near-finished when the walk ends" />
@@ -1316,7 +1317,7 @@ export function ScanSurface() {
                 </Button>
               ) : (
                 <Button variant="outline" size="sm" onClick={() => ide.PauseScan()}>
-                  <CircleStop className="size-3.5" /> Pause
+                  <Pause className="size-3.5" /> Pause
                 </Button>
               )}
               <Button variant="destructive" size="sm" onClick={() => RequestScanCancel(ide)} title="A confirmation opens first — the checkpoint keeps the walk">

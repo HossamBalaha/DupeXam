@@ -35,12 +35,71 @@ if not os.path.isdir(TESTS_DIR):
 
 # ── The counted inputs ──────────────────────────────────────────────
 CASE_RE = re.compile(r"^\s*(?:it|test)\s*[(\"']", re.MULTILINE)
+# The `it.each(<table>)` expansion: a table-driven case line runs once per ELEMENT at
+# runtime (the suite's total would silently under-report otherwise — 366 parsed vs 369
+# run when the three worker-asset cases ride one .each line). The table arrives inline
+# (`it.each([...])`) or by identifier (`it.each(WORKER_ASSETS)` over a same-file const).
+EACH_RE = re.compile(r"^\s*(?:it|test)\.each\s*\(\s*([A-Za-z_$][\w$]*|[\[{])", re.MULTILINE)
+IDENT_ARRAY_RE_CACHE = {}
+
+
+def CountArrayElements(body):
+    """Count the elements of an array-literal body (commas at bracket depth 0)."""
+    if not body.strip():
+        return 0
+    depth = 0
+    commas = 0
+    in_string = None
+    for char in body:
+        if in_string:
+            if char == in_string:
+                in_string = None
+        elif char in "\"'`":
+            in_string = char
+        elif char in "[{(":
+            depth += 1
+        elif char in "]})":
+            depth -= 1
+        elif char == "," and depth == 0:
+            commas += 1
+    # A trailing comma after the last element is style, not an element.
+    return commas if body.rstrip().endswith(",") else commas + 1
 
 
 def CountCases(path):
-    """Count the `it(` / `test(` declarations in one suite file."""
+    """Count the `it(` / `test(` declarations in one suite file, expanding `.each` tables."""
     text = open(path, encoding="utf-8").read()
-    return len(CASE_RE.findall(text))
+    total = len(CASE_RE.findall(text))
+    for match in EACH_RE.finditer(text):
+        argument = match.group(1)
+        if argument.startswith("[") or argument.startswith("{"):
+            # The inline form: bracket-match the table, then count its elements/keys.
+            closer = "]" if argument.startswith("[") else "}"
+            depth = 1
+            index = match.end()
+            while index < len(text) and depth > 0:
+                if text[index] == argument[0]:
+                    depth += 1
+                elif text[index] == closer:
+                    depth -= 1
+                index += 1
+            table = text[match.end():index - 1]
+            if argument.startswith("["):
+                total += CountArrayElements(table)
+            else:
+                # The object form: each top-level key is one case.
+                total += len(re.findall(r"^\s{2,}[\w$]+\s*:", table, re.MULTILINE)) or 1
+        else:
+            # The identifier form: resolve `const <ID> = [...]` in the same file.
+            if path not in IDENT_ARRAY_RE_CACHE:
+                IDENT_ARRAY_RE_CACHE[path] = {
+                    name: body for name, body in re.findall(
+                        r"const\s+([A-Za-z_$][\w$]*)\s*=\s*\[(.*?)\n\]", text, re.DOTALL
+                    )
+                }
+            table = IDENT_ARRAY_RE_CACHE[path].get(argument)
+            total += CountArrayElements(table) if table is not None else 1
+    return total
 
 
 suites = []

@@ -10,8 +10,8 @@ const unusedVarsOptions = {
 };
 
 const eslintConfig = [
-  // The generated/vendored public assets and the generated test corpus are not linted (minified bundles, synthetic files).
-  { ignores: ["public/*.js", "node_modules/**", ".next/**", "dist/**", "dist-desktop/**", "out/**", "docs/**", "build-out/**", "release/**"] },
+  // The generated/vendored public assets and the generated test corpus are not linted (minified bundles, synthetic files) — the generated worker bundles under public/workers/ are build artifacts of scripts/build-workers.mjs (minified, single-line, machine-written): the gate lints the .ts SOURCES, never their emitted output.
+  { ignores: ["public/*.js", "public/workers/**", "node_modules/**", ".next/**", "dist/**", "dist-desktop/**", "out/**", "docs/**", "build-out/**", "release/**"] },
   ...nextCoreWebVitals,
   ...nextTypescript,
   {

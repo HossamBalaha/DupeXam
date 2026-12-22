@@ -10,7 +10,8 @@ import { FindTheme, THEMES, ThemeToCssVars, ThemeFamilyOf, DefaultThemeForFamily
 import { EmptyFilter } from "@/lib/dupexam/results";
 import { APP_VERSION, LAYOUT_KEYS, TOUR_SEEN_KEY } from "@/lib/dupexam/config";
 import { ModalHost, useModals } from "@/components/dupexam/dialog-host";
-import { CheckpointRootsAccessible, ClearCheckpoint, CreateScanRunner, IsScanning, LoadCheckpoint, LoadPresets, LoadSessionRootNames } from "./ide-scan";
+import { CheckpointRootsAccessible, ClearCheckpoint, CreateScanRunner, GetLiveScanRoots, IsScanning, LoadCheckpoint, LoadPresets, LoadSessionRootNames } from "./ide-scan";
+import { ProbeTreeDrift, BuildDriftSample } from "@/lib/dupexam/tree-drift";
 import { SetLiveScanStats } from "@/lib/dupexam/scan-stats";
 import { CreateActions } from "./ide-actions";
 import type { IdeState, IdeContextValue } from "./ide-types";
@@ -35,7 +36,7 @@ export function IdeProvider({ children }: { children: React.ReactNode }) {
     groups: [],
     selected: new Set<number>(),
     keepers: new Set<number>(),
-    scan: { Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, BytesSeen: 0, Rate: 0, StartedAt: 0, Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: 0 },
+    scan: { Phase: "idle", Paused: false, Cancelled: false, FilesSeen: 0, FilesFiltered: 0, BytesSeen: 0, Rate: 0, StartedAt: 0, Mode: "real", BytesHashed: 0, QuickDone: 0, QuickTotal: 0, FastDone: 0, FastTotal: 0, FullDone: 0, FullTotal: 0, VerifyDone: 0, VerifyTotal: 0, Candidates: 0, PreMatches: 0, GroupsFound: 0, DuplicateFiles: 0, WastedLive: 0, CacheHits: 0, CacheFiles: 0, CacheBytes: 0, StageStartedAt: 0 },
     progress: null,
     // The initial criteria read the SHIPPED defaults from the settings module (a duplicated literal here drifted the moment a default changed in settings.ts).
     criteria: { MinSize: DefaultSettings().scan.minSize, MaxSize: "", Exts: "", Exclude: DefaultSettings().scan.defaultExclude, Includes: DefaultSettings().scan.defaultIncludes, SkipHidden: DefaultSettings().scan.skipHidden, SkipZero: DefaultSettings().scan.skipZero, Similar: DefaultSettings().scan.similar, ScoreMin: DefaultSettings().scan.scoreMin, TimeHorizon: DefaultSettings().scan.timeHorizonDays, VerifyBytes: DefaultSettings().scan.verifyBytes },
@@ -154,10 +155,32 @@ export function IdeProvider({ children }: { children: React.ReactNode }) {
         setState((prev) => ({ ...prev, scan: { ...prev.scan, Paused: true } }));
       },
       ResumeScan: () => {
-        scanPaused.current = false;
-        WakePauseWaiters();
-        SetLiveScanStats({ Paused: false });
-        setState((prev) => ({ ...prev, scan: { ...prev.scan, Paused: false } }));
+        // The drift gate (the resume-time world re-verification): a pause can last minutes, and the world under the grants can change while the scan sits parked — roots leave the Sources sidebar, folders get deleted on disk, the browser grant gets revoked. Resuming such a scan used to continue as if nothing happened — the stages read vanished trees and hashed dead handles. The gate re-verifies the captured roots against the live sidebar list and probes a spread sample of the already-enumerated paths BEFORE the pause lifts; a drift settles the scan as auto-stopped with the reason named (the same contract the organizer's own Resume button carries — one uniform behavior across both engines).
+        void (async () => {
+          // The captured roots (empty when no scan is running — a no-scan resume is a plain toggle).
+          const capturedRoots = GetLiveScanRoots();
+          if (capturedRoots.length > 0) {
+            const liveState = ReadState();
+            const drift = await ProbeTreeDrift(capturedRoots, liveState.roots.map((root) => root.Name), BuildDriftSample(liveState.files.map((file) => ({ RootName: file.Path.split("/")[0], RelPath: file.Path.slice(file.Path.split("/")[0].length + 1) }))));
+            if (drift.Drifted) {
+              // The auto-stop (the Cancel semantics, self-triggered): the abort flag stops every lane launch and every stage gate, the in-flight lanes terminate now, the parked waiters wake, the state settles cancelled and the toast names WHY.
+              scanAbort.current = true;
+              runner.CancelInFlight();
+              scanPaused.current = false;
+              WakePauseWaiters();
+              setState((prev) => ({ ...prev, scan: { ...prev.scan, Paused: false, Cancelled: true, Phase: "cancelled" }, progress: null, scanLocked: false }));
+              SetLiveScanStats({ Phase: "cancelled", Paused: false, ProgressLabel: "", ProgressRatio: 0, ProgressDetail: "" });
+              Logger.Warn("The scan auto-stopped on resume", drift.Reason);
+              queueMicrotask(() => Actions.current.Toast(`The scan stopped itself: ${drift.Reason} — re-run it for a fresh enumeration of the tree as it stands now.`, "warning", "Scan auto-stopped"));
+              return;
+            }
+          }
+          // The resume pulse (the parked stages re-pump at their next checkpoint).
+          scanPaused.current = false;
+          WakePauseWaiters();
+          SetLiveScanStats({ Paused: false });
+          setState((prev) => ({ ...prev, scan: { ...prev.scan, Paused: false } }));
+        })();
       },
       CancelScan: () => {
         // The abort flag (the flag stops every lane launch + every stage gate).

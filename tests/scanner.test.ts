@@ -160,3 +160,45 @@ describe("GrantedRoot.Enumerate — the vanished-directory skip", () => {
     expect(skipped[0].reason).toContain("could not be found");
   });
 });
+
+describe("Scanner.Run — the filtered-out counter", () => {
+  /** A fake FS-API directory handle yielding the given handle-shaped children. */
+  function FakeDir(name: string, children: unknown[]): FileSystemDirectoryHandle {
+    const iterator = async function* () {
+      for (const child of children) {
+        yield child;
+      }
+    };
+    return { kind: "directory", name, values: iterator } as unknown as FileSystemDirectoryHandle;
+  }
+  /** A fake file child with a chosen size. */
+  function FakeFile(name: string, bytes: number): unknown {
+    return { kind: "file", name, getFile: async () => new File([new Uint8Array(bytes)], name) };
+  }
+  it("reports every criteria rejection through the progress callback's filtered count", async () => {
+    // One kept file, one hidden (dot-prefixed), one below the size floor, one wrong extension — the walker SEES all four, keeps one, filters three.
+    const rootHandle = FakeDir("root", [
+      FakeFile("kept.txt", 100),
+      FakeFile(".hidden.txt", 100),
+      FakeFile("tiny.txt", 1),
+      FakeFile("photo.jpg", 100),
+    ]);
+    const root = new GrantedRoot("Photos", rootHandle, "fsapi");
+    const scanRoot: import("@/lib/dupexam/types").ScanRoot = { Name: "Photos", Handle: rootHandle, Mode: "fsapi", Granted: root, FileCount: -1, Synthetic: false, Seed: 0 };
+    const files: import("@/lib/dupexam/types").FileRecord[] = [];
+    let lastFiltered = -1;
+    const ok = await Scanner.Run(
+      [scanRoot],
+      files,
+      { MinSize: "10 B", MaxSize: "", Exts: "txt", Exclude: "", Includes: "", SkipHidden: true, SkipZero: false, Similar: false, ScoreMin: 0, TimeHorizon: 180, VerifyBytes: false },
+      (seen, bytes, filtered) => { lastFiltered = filtered; if (seen < 0 || bytes < 0) { throw new Error("negative progress"); } },
+      () => false,
+      () => false,
+    );
+    expect(ok).toBe(true);
+    expect(files.length).toBe(1);
+    expect(files[0].Name).toBe("kept.txt");
+    // The final filtered count names every rejection (hidden + size + extension) — the count that explains "Files seen 69,500" against a staged "69,828".
+    expect(lastFiltered).toBe(3);
+  });
+});

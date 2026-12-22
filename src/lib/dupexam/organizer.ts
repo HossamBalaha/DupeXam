@@ -11,7 +11,7 @@ import {
   EntropyBand, HammingDistance, EstimatedJaccard, Hellinger, HistogramDistance,
   EmptyMetadata, type ParsedMetadata,
 } from "./content-cluster";
-import { Executor, type RecoveryEntry, type RecoveryManifest } from "./executor";
+import { Executor, CallNativeWithRetry, type RecoveryEntry, type RecoveryManifest } from "./executor";
 
 /* ── THE TECHNIQUE REGISTRY ─────────────────────────────────────────────────── */
 
@@ -755,12 +755,11 @@ export function BuildOrganizePlan(inputs: PlanInputs, parseSize: (text: string) 
           continue;
         }
         familiesFound += 1;
-        // The latest: the highest token first, the newest mtime as the tiebreak (a same-token export pair).
+        // The latest: the highest token first, the newest mtime as the tiebreak (a same-token export pair). The latest GENUINELY STAYS IN PLACE — the technique's own contract ("the family's LATEST stays in place; the superseded copies are collected for review") once emitted a plan entry for it, so an organize run MOVED the keeper into a "Keep: X" folder. No entry for the keeper; only the superseded copies collect. The keys route through SafeFolderKey like EVERY other technique (a version stem is raw filename text — "AC/DC" or a hostile "../" run must never become an unintended path run).
         const ordered = [...family.Members].sort((a, b) => (b.Token - a.Token) || (b.Mtime - a.Mtime));
-        entries.push({ Idx: ordered[0].Idx, ClusterKey: `Keep: ${family.Stem}` });
         keptCount += 1;
         for (let i = 1; i < ordered.length; i += 1) {
-          entries.push({ Idx: ordered[i].Idx, ClusterKey: `Superseded: ${family.Stem}` });
+          entries.push({ Idx: ordered[i].Idx, ClusterKey: SafeFolderKey(`Superseded: ${family.Stem}`) });
           supersededCount += 1;
         }
       }
@@ -915,6 +914,7 @@ type OptionalNativeBridge = {
   writeTextFile?(dirPath: string, fileName: string, text: string): Promise<{ Ok: boolean }>;
   pathExists?(path: string): Promise<{ Ok: boolean; Exists?: boolean; IsDir?: boolean }>;
   fileSize?(path: string): Promise<{ Ok: boolean; Size?: number }>;
+  stripMetadata?(path: string): Promise<{ Ok: boolean; BytesStripped?: number }>;
 };
 
 /** Execute the plan: the manifest lands BEFORE the first byte moves, every move is verified, every entry carries its truth. On the desktop build the moves ride the native bridge over absolute paths; in the browser they ride the File System Access API over the granted handle. */
@@ -1084,11 +1084,26 @@ export async function ExecuteOrganize(options: OrganizeRunOptions): Promise<Orga
 
     // The native move (the desktop build over absolute paths).
     if (useNative && bridge?.moveFile) {
+      // The narrowed capture (the retry closure below loses the optional-chain narrowing — one local keeps the call typed without a non-null assertion).
+      const moveFileNative = bridge.moveFile;
       try {
-        const outcome = await bridge.moveFile(`${nativeRoot}/${file.RelPath}`, nativeRoot, `${options.DestinationFolder}/${entry.ClusterKey}/${file.Name}`, options.ConflictPolicy);
+        const outcome = await CallNativeWithRetry(() => moveFileNative(`${nativeRoot}/${file.RelPath}`, nativeRoot, `${options.DestinationFolder}/${entry.ClusterKey}/${file.Name}`, options.ConflictPolicy));
         if (outcome.Ok) {
           succeeded += 1;
           entries[i] = { ...entries[i], Status: "OK", Error: "", NewRelPath: `${options.DestinationFolder}/${entry.ClusterKey}/${outcome.FinalName ?? file.Name}`, NewPath: `${options.Root.Name}/${options.DestinationFolder}/${entry.ClusterKey}/${outcome.FinalName ?? file.Name}` };
+          // The privacy scrub (StripMetadata finally RUNS — the toggle was a documented option the loop never read: users enabled "strip metadata when moving" and the files moved with their EXIF/ID3 tags untouched. The strip runs over the MOVED destination through the desktop bridge's header-region rewrite; a per-file failure is logged and named in the entry's note, never a failed move).
+          if (options.StripMetadata && bridge.stripMetadata) {
+            const stripped = await bridge.stripMetadata(`${nativeRoot}/${options.DestinationFolder}/${entry.ClusterKey}/${outcome.FinalName ?? file.Name}`).catch(() => null);
+            if (stripped?.Ok) {
+              entries[i] = { ...entries[i], Error: stripped.BytesStripped && stripped.BytesStripped > 0 ? `Moved; ${stripped.BytesStripped.toLocaleString()} metadata bytes stripped from the header.` : "Moved; the header carried no metadata region to strip." };
+            } else {
+              Logger.Warn("The metadata strip failed after the move", `${file.RelPath} moved clean, but the EXIF/ID3 header strip did not run (${opId})`);
+              entries[i] = { ...entries[i], Error: "Moved; the metadata strip did not run — the header may still carry its tags." };
+            }
+          } else if (options.StripMetadata) {
+            // The toggle is set but this preload exposes no strip channel — the honest note, never a silent no-op.
+            entries[i] = { ...entries[i], Error: "Moved; this desktop build carries no metadata-strip channel — the header may still carry its tags." };
+          }
         } else if (outcome.Skipped) {
           skipped += 1;
           entries[i] = { ...entries[i], Status: "Skipped", Error: `Skipped — ${outcome.Reason ?? "the destination already has a same-name file."}` };
@@ -1268,7 +1283,7 @@ export async function UndoOrganize(record: OrganizeManifestRecord, options: { Ro
   // The outcome accumulator.
   const outcome: UndoOutcome = { OpId: record.OperationId, Restored: 0, AlreadyRestored: 0, Failed: 0, Lines: [], Refused: "" };
   // The manifest's entries (the OK ones matter; a Skipped/Failed entry never moved).
-  const entries = record.Manifest.Entries.filter((entry) => entry.Status === "OK" || entry.Status === "Skipped");
+  const entries = record.Manifest.Entries.filter((entry) => entry.Status === "OK");
   const total = entries.length;
   // The desktop native path probe.
   const bridge = GetDesktopBridge() as OptionalNativeBridge | null;
@@ -1321,7 +1336,8 @@ export async function UndoOrganize(record: OrganizeManifestRecord, options: { Ro
       try {
         // The guarded parent computation (a root-level original has NO "/" — the old slice(0, length - name.length - 1) read "name minus its last character" and moved the file into a garbage folder).
         const nativeParentRel = originalRel.includes("/") ? originalRel.slice(0, originalRel.lastIndexOf("/")) : "";
-        const moved = await bridge.moveFile(`${nativeRoot}/${organizedRel}`, nativeParentRel ? `${nativeRoot}/${nativeParentRel}` : nativeRoot, originalName, "suffix");
+        const moveFileNative = bridge.moveFile;
+        const moved = await CallNativeWithRetry(() => moveFileNative(`${nativeRoot}/${organizedRel}`, nativeParentRel ? `${nativeRoot}/${nativeParentRel}` : nativeRoot, originalName, "suffix"));
         if (moved.Ok) {
           outcome.Restored += 1;
           outcome.Lines.push(`${organizedRel} → ${originalRel} — restored`);

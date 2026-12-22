@@ -15,7 +15,7 @@ Every feature in the application, grouped by area, with the implementing file an
 | 7 | Stage 3 — full SHA-256 confirming digest (native crypto.subtle ≤ limit, WASM-streamed beyond) | src/lib/dupexam/worker-core.ts | Verified |
 | 8 | Stage 4 — duplicate grouping | src/lib/dupexam/pipeline.ts | Verified |
 | 9 | Stage 5 — optional byte-by-byte verification | src/lib/dupexam/pipeline.ts | Implemented |
-| 10 | Configurable quick-hash algorithm — eight registered hashes (xxHash64, xxHash32, xxHash3, CRC-32, MD5, SHA-256 default, BLAKE3; WASM via hash-wasm) with the in-app pros/cons panel | src/lib/dupexam/worker-core.ts, src/lib/dupexam/hash-algos.ts, Settings ▸ Performance | Verified |
+| 10 | Configurable quick-hash algorithm — eight registered hashes (xxHash64, xxHash32, xxHash3, CRC-32, MD5, SHA-1, SHA-256 default, BLAKE3; WASM via hash-wasm) with the in-app pros/cons panel | src/lib/dupexam/worker-core.ts, src/lib/dupexam/hash-algos.ts, Settings ▸ Performance | Verified |
 | 11 | Optional fast intermediate tier — full-file xxHash64 before the confirming SHA-256 | src/lib/dupexam/pipeline.ts, Settings ▸ Performance | Implemented |
 | 12 | Similar matching with transitive clustering via union-find into multi-member variant groups | src/lib/dupexam/pipeline.ts, tests/features.test.ts | Verified |
 | 13 | Content-weighted similar score — size, extension, and perceptual signals outweigh name identity | src/lib/dupexam/pipeline.ts, tests/features.test.ts | Verified |
@@ -111,7 +111,7 @@ Every feature in the application, grouped by area, with the implementing file an
 | 93 | Production server on port 3458 | scripts/server.mjs | Verified |
 | 94 | Dev server launcher | scripts/dev.mjs | Implemented |
 | 95 | Release archive builder | scripts/BuildZip.py | Implemented |
-| 96 | Unit suites under vitest — 348 tests across 34 files (crypto, desktop-bridge, digest-cache, engine, features, gpu-mirror, grants, hash-pool, keepers, live-scan, pickers, pipeline-recovery, pwa-assets, regressions, scan-stats-store, scanner, selection-settings, stream-quick, utils, zip, organizer) | tests/ | Verified |
+| 96 | Unit suites under vitest — 383 tests across 39 files (crypto, desktop-bridge, digest-cache, engine, features, gpu-mirror, grants, hash-pool, keepers, live-scan, native-retry, organizer-pool, pickers, pipeline-recovery, pwa-assets, regressions, scan-stats-store, scanner, selection-settings, session-fixes, stream-quick, tree-drift, utils, worker-registration, zip) | tests/ | Verified |
 | 97 | Sphinx documentation set | docs/ | Implemented |
 | 98 | Bun CI workflow — Bun 1.3.14, frozen lockfile, test/build/lint/typecheck, production-server HTTP-200 smoke on port 3458 | .github/workflows/ci.yml | Implemented |
 | 99 | Bun Pages workflow (build + deploy) and Release workflow (gates, `bun run zip`, gh-release) | .github/workflows/pages.yml, .github/workflows/release.yml | Implemented |
@@ -227,6 +227,11 @@ Every feature in the application, grouped by area, with the implementing file an
 | Delete disposition | native | refused with the reason |
 | Trash destination | OS trash in the desktop build; `.dupexam-trash/<OpId>/` in a granted root in a browser | ZIP export of copies + manifest |
 | Session restore of roots | re-grant via the Handles store | saved input snapshots re-grant with one click |
+
+## The implementation matrix (every feature → its file)
+
+| # | Feature | Implementation | Status |
+| --- | --- | --- | --- |
 | 186 | Unified group bulk select — one SelectGroupMembers action for every surface (table, cards, gallery, wins) | src/components/dupexam/ide-actions.ts, results-view.tsx | Implemented |
 | 187 | Overview totals-scope toggle (visible groups vs. visible members) | src/components/dupexam/results-view.tsx | Implemented |
 | 188 | Disposition wizard scan-lock decoupling (no armed strip on refusal) | src/components/dupexam/dialogs.tsx | Implemented |
@@ -240,4 +245,31 @@ Every feature in the application, grouped by area, with the implementing file an
 | 196 | The themed 404 page | src/app/not-found.tsx | Implemented |
 | 197 | Person + WebSite (SearchAction) structured data on the landing page | src/app/page.tsx | Implemented |
 | 198 | CSP worker-src 'self' directive | src/app/layout.tsx | Implemented |
-| 199 | High-contrast heatmap pattern channel | src/components/dupexam/results-view.tsx | Implemented |
+| 199 | High-contrast heatmap pattern channel | src/components/dupexam/results-view.tsx | Implemented
+| 200 | The disposition retry action (the pinned not-done snapshot the retry re-runs) | src/components/dupexam/ide-actions.ts | Implemented |
+| 201 | The styled tooltip layer (every native title renders through the themed card, gated by the hint setting) | src/components/dupexam/styled-tooltips.tsx | Implemented |
+| 202 | The static self-contained worker assets (hash, GPU, organizer lanes — built by scripts/build-workers.mjs) | scripts/build-workers.mjs + public/workers/ | Implemented |
+| 203 | ZIP64 archive support (the EOCD64 tier + per-entry extra fields past the classic limits) | src/lib/dupexam/zip.ts | Implemented |
+| 204 | The filtered-by-criteria counter + its wrapped note | src/app/ide/page.tsx | Implemented |
+| 205 | The download hub's live release re-check button | src/components/site/release-recheck.tsx | Implemented |
+| 206 | The settings' loopback webhook row | src/components/dupexam/settings-dialog.tsx | Implemented |
+| 207 | Session snapshot save/load (.dupexam-session review copies) | src/components/dupexam/menu-bar.tsx | Implemented |
+| 208 | The standalone HTML report export | src/components/dupexam/menu-bar.tsx | Implemented |
+| 209 | The SQLite export (.sql + .sqlite) | src/components/dupexam/menu-bar.tsx | Implemented |
+| 210 | The signed audit export (ECDSA P-256) | src/components/dupexam/menu-bar.tsx | Implemented |
+| 211 | PII redaction in the copy export | src/lib/dupexam/executor.ts | Implemented |
+| 212 | The secure-erase disposition | electron-main.js + src/lib/dupexam/executor.ts | Implemented |
+| 213 | The metadata strip on move | src/lib/dupexam/organizer.ts | Implemented |
+| 214 | The dupexam:// deep link + tray quick actions + watchdog | electron-main.js | Implemented |
+| 215 | The 12-week duplicate heatmap + totals-scope toggle | src/components/dupexam/results-view.tsx | Implemented |
+| 216 | Batch-rename preview + custom column picker | src/components/dupexam/results-view.tsx | Implemented |
+| 217 | M/T/D/K quick-disposition hotkeys | src/app/ide/page.tsx | Implemented |
+| 218 | Treemap click-to-filter | src/components/dupexam/dialogs.tsx | Implemented |
+| 219 | The honest read-failure reasons (name + code, never the no-reason placeholder) | src/lib/dupexam/organizer-fingerprint.ts | Implemented |
+| 220 | The resume-time tree-drift gate (the pause→world-changed→resume auto-stop, both engines) | src/lib/dupexam/tree-drift.ts | Verified |
+| 221 | The organizer enumeration's cancel + pause probes (the walk honors both buttons) | src/components/dupexam/organizer-dialog.tsx | Verified |
+| 222 | The shared focus-trap primitive (technique modal, lightbox, batch-rename) | src/components/ui/focus-trap.ts | Implemented |
+| 223 | The log header's live count chip (subscribed to the logger's pub/sub) | src/components/dupexam/panels.tsx | Implemented |
+| 224 | The app wizard's drafts-differ commit gate | src/components/dupexam/app-wizard.tsx | Implemented |
+| 225 | The pre-package dist-desktop sweep (the NSIS held-open guard) | scripts/clean-dist-desktop.mjs | Implemented |
+| 226 | The tree-drift regression suite (14 cases: every drift class + the wiring contracts) | tests/tree-drift.test.ts | Verified |
